@@ -75,13 +75,13 @@ function Get-LutUiStatus {
     if (-not (Test-Path $Path)) { return "NOT FOUND" }
     try {
         $stream = [System.IO.File]::OpenRead($Path)
-        $stream.Seek(0x6B31CF7, [System.IO.SeekOrigin]::Begin) | Out-Null
-        $buf = New-Object byte[] 29
-        $stream.Read($buf, 0, 29) | Out-Null
+        $stream.Seek(0x6B31BEF, [System.IO.SeekOrigin]::Begin) | Out-Null
+        $buf = New-Object byte[] 512
+        $stream.Read($buf, 0, 512) | Out-Null
         $stream.Close()
         $text = [System.Text.Encoding]::ASCII.GetString($buf)
-        if ($text.StartsWith("visible: true")) { return "UNLOCKED (Visible for All Videos)" }
-        if ($text.StartsWith("visible: viewModel.supportLut")) { return "STOCK (i-Log Only)" }
+        if ($text.Contains("visible:true") -or $text.Contains("visible: true")) { return "UNLOCKED (Visible for All Videos)" }
+        if ($text.Contains("viewModel.supportLut")) { return "STOCK (i-Log Only)" }
         return "CUSTOM"
     } catch {
         return "ERROR: $_"
@@ -90,16 +90,19 @@ function Get-LutUiStatus {
 
 function Get-MotionNdExportStatus {
     param($Path)
-    if (-not (Test-Path $Path)) { return "NOT FOUND" }
+    # Motion ND is now controlled by the in-app toggle (default OFF). The DLL
+    # exporter follows the project/export protobuf; check the EXE default state.
+    $exePath = Join-Path $InstallDir "Insta360 Studio.exe"
+    if (-not (Test-Path $exePath)) { return "NOT FOUND" }
     try {
-        $stream = [System.IO.File]::OpenRead($Path)
-        $stream.Seek(0x318F7D4, [System.IO.SeekOrigin]::Begin) | Out-Null
-        $buf = New-Object byte[] 6
-        $stream.Read($buf, 0, 6) | Out-Null
+        $stream = [System.IO.File]::OpenRead($exePath)
+        $stream.Seek(0x379FAB9, [System.IO.SeekOrigin]::Begin) | Out-Null
+        $buf = New-Object byte[] 2
+        $stream.Read($buf, 0, 2) | Out-Null
         $stream.Close()
         $hex = [System.BitConverter]::ToString($buf) -replace '-', ''
-        if ($hex -eq "E9A501000090") { return "OFF (Bypassed - No Motion Blur in Export)" }
-        if ($hex -eq "0F84A4010000") { return "STOCK (Motion Blur Render Enabled)" }
+        if ($hex -eq "31D2") { return "TOGGLE-CONTROLLED (Default OFF, follows in-app switch)" }
+        if ($hex -eq "B201") { return "STOCK (may auto-enable)" }
         return "CUSTOM ($hex)"
     } catch {
         return "ERROR: $_"
@@ -220,7 +223,7 @@ while ($true) {
     if ($lStatus -like "*UNLOCKED*") { Write-Host $lStatus -ForegroundColor Green } else { Write-Host $lStatus -ForegroundColor Yellow }
 
     Write-Host "    * Motion ND Export:     " -NoNewline
-    if ($eStatus -like "*CLEAN*") { Write-Host $eStatus -ForegroundColor Green } else { Write-Host $eStatus -ForegroundColor Yellow }
+    if ($eStatus -like "*TOGGLE-CONTROLLED*") { Write-Host $eStatus -ForegroundColor Green } else { Write-Host $eStatus -ForegroundColor Yellow }
 
     Write-Host "    * Current Active LUT:   " -NoNewline
     Write-Host "$lutName" -ForegroundColor Cyan

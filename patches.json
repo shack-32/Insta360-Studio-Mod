@@ -1,12 +1,13 @@
 {
-  "version": "1.1",
+  "version": "1.3",
   "name": "Insta360 Studio Mod Suite",
-  "description": "2.4x Export Speedup (Denoise Bypass), Universal Custom LUT Support, Live LUT Switcher, Unlocked Color Adjustments, and Default Motion ND Off",
+  "description": "2.4x Export Speedup (Denoise Bypass), Universal Custom LUT Support, Live LUT Switcher, LUT-independent Colour Adjustments, and Toggle-controlled Motion ND (default OFF)",
   "patches": [
     {
       "target": "studio_worker.dll",
+      "type": "bytes",
       "name": "Dynamic Export Denoise Hook (Call Site)",
-      "description": "Reroutes export pipeline denoiser instantiation to dynamic helper that checks C:\\Users\\Public\\denoise.flag (controlled by export dialog toggle).",
+      "description": "Reroutes export pipeline denoiser instantiation to a dynamic helper that checks C:\\Users\\Public\\denoise.flag (controlled by the in-app export dialog toggle).",
       "file_offset": "0x31CEC0E",
       "virtual_address": "0x1831CF60E",
       "original_hex": "E81DFBFFFF",
@@ -16,41 +17,21 @@
     },
     {
       "target": "studio_worker.dll",
+      "type": "bytes",
       "name": "Dynamic Export Denoise Helper (.text Cave)",
-      "description": "Helper function in .text cave that queries GetFileAttributesA. If denoise.flag exists, branches to stock denoiser; if absent, returns 0 to skip denoiser (preserving grain + 2.4x speed).",
+      "description": "Helper in the .text cave that queries GetFileAttributesA. If denoise.flag exists it branches to the stock denoiser; otherwise it returns 0 to skip denoising (grain preserved, 2.4x speed).",
       "file_offset": "0x6A6E750",
       "virtual_address": "0x186A6F150",
       "original_hex": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
       "patched_hex": "4883EC28488D0D1D000000FF150F1400004883C42883F8FF740A89DA4889F1E9BCFF75FC31C0C390433A5C55736572735C5075626C69635C64656E6F6973652E666C616700",
       "instructions_original": "16-byte aligned padding (null bytes)",
-      "instructions_patched": "sub rsp, 28h; lea rcx, flag; call GetFileAttributesA; add rsp, 28h; cmp eax, -1; je skip; mov edx, ebx; mov rcx, rsi; jmp real_func; skip: xor eax, eax; ret"
-    },
-    {
-      "target": "studio_worker.dll",
-      "name": "Motion ND Export Bypass (ProjectExporter)",
-      "description": "Bypasses RealSmartMotionBlur creation in ProjectExporter, preventing Motion ND from rendering during export.",
-      "file_offset": "0x318F7D4",
-      "virtual_address": "0x1831901D4",
-      "original_hex": "0F84A4010000",
-      "patched_hex": "E9A501000090",
-      "instructions_original": "je 0x18319037e",
-      "instructions_patched": "jmp 0x18319037e; nop"
-    },
-    {
-      "target": "studio_worker.dll",
-      "name": "Motion ND Export Bypass (FilterDispatcher)",
-      "description": "Bypasses RealSmartMotionBlur filter instantiation in the export filter graph dispatcher.",
-      "file_offset": "0x31C5B13",
-      "virtual_address": "0x1831C6513",
-      "original_hex": "488B8288000000",
-      "patched_hex": "E92CFFFFFF9090",
-      "instructions_original": "mov rax, qword ptr [rdx+0x88]",
-      "instructions_patched": "jmp 0x1831c6444; nop; nop"
+      "instructions_patched": "sub rsp,28h; lea rcx,flag; call GetFileAttributesA; add rsp,28h; cmp eax,-1; je skip; mov edx,ebx; mov rcx,rsi; jmp real_func; skip: xor eax,eax; ret"
     },
     {
       "target": "Insta360 Studio.exe",
+      "type": "bytes",
       "name": "Universal LUT Engine Support",
-      "description": "Forces supportLut getter to return true (1), enabling the LUT rendering pipeline for all footage (Single Lens, 360, Flat, Non-Log).",
+      "description": "Forces the supportLut getter to return true (1), enabling the LUT rendering pipeline for all footage (Single Lens, 360, Flat, Non-Log).",
       "file_offset": "0x30119C0",
       "virtual_address": "0x1430123C0",
       "original_hex": "0FB6411DC3",
@@ -60,74 +41,9 @@
     },
     {
       "target": "Insta360 Studio.exe",
-      "name": "Default LUT Off on Media Load",
-      "description": "Sets the LUT property flag to false (0) on media loading, ensuring LUT is never enabled by default until the user explicitly toggles it.",
-      "file_offset": "0x3750A25",
-      "virtual_address": "0x143751425",
-      "original_hex": "0FB6D0",
-      "patched_hex": "31D290",
-      "instructions_original": "movzx edx, al",
-      "instructions_patched": "xor edx, edx; nop"
-    },
-    {
-      "target": "Insta360 Studio.exe",
-      "name": "Default Motion ND Off (Loader 1)",
-      "description": "Sets enableMotionBlur to false (0) on media loading, preventing Motion ND from being automatically turned on.",
-      "file_offset": "0x375087D",
-      "virtual_address": "0x14375127D",
-      "original_hex": "B201",
-      "patched_hex": "31D2",
-      "instructions_original": "mov dl, 1",
-      "instructions_patched": "xor edx, edx"
-    },
-    {
-      "target": "Insta360 Studio.exe",
-      "name": "Default Motion ND Off (Loader 2)",
-      "description": "Sets enableMotionBlur to false (0) on clip load in alternate loader.",
-      "file_offset": "0x379FB64",
-      "virtual_address": "0x1437A0564",
-      "original_hex": "0FB6D3",
-      "patched_hex": "31D290",
-      "instructions_original": "movzx edx, bl",
-      "instructions_patched": "xor edx, edx; nop"
-    },
-    {
-      "target": "Insta360 Studio.exe",
-      "name": "Default Motion ND Off (Loader 3)",
-      "description": "Sets enableMotionBlur to false (0) on clip load in secondary loader.",
-      "file_offset": "0x33FB74B",
-      "virtual_address": "0x1433FC14B",
-      "original_hex": "B201",
-      "patched_hex": "31D2",
-      "instructions_original": "mov dl, 1",
-      "instructions_patched": "xor edx, edx"
-    },
-    {
-      "target": "Insta360 Studio.exe",
-      "name": "Default Motion ND Off (Loader 4)",
-      "description": "Sets enableMotionBlur to false (0) on project / media open path A.",
-      "file_offset": "0x30262E2",
-      "virtual_address": "0x143026CE2",
-      "original_hex": "400FB6D7",
-      "patched_hex": "31D29090",
-      "instructions_original": "movzx edx, dil",
-      "instructions_patched": "xor edx, edx; nop; nop"
-    },
-    {
-      "target": "Insta360 Studio.exe",
-      "name": "Default Motion ND Off (Loader 5)",
-      "description": "Sets enableMotionBlur to false (0) on project / media open path B.",
-      "file_offset": "0x302633D",
-      "virtual_address": "0x143026D3D",
-      "original_hex": "0FB6D3",
-      "patched_hex": "31D290",
-      "instructions_original": "movzx edx, bl",
-      "instructions_patched": "xor edx, edx; nop"
-    },
-    {
-      "target": "Insta360 Studio.exe",
+      "type": "bytes",
       "name": "Video Adjustments Unlock (filtersModifiable)",
-      "description": "Forces filtersModifiable to return true, decoupling color adjustments (Exposure, Saturation, Contrast, Color Plus) from the LUT toggle state.",
+      "description": "Forces the filtersModifiable getter to return true so Exposure/Contrast/Saturation/etc. are editable regardless of the Restore LUT switch.",
       "file_offset": "0x35A3440",
       "virtual_address": "0x1435A3E40",
       "original_hex": "40534883EC20",
@@ -137,8 +53,9 @@
     },
     {
       "target": "Insta360 Studio.exe",
+      "type": "bytes",
       "name": "Adjustment Reset Hook Bypass",
-      "description": "Bypasses the log footage callback that resets/zeroes out user color adjustments when LUT is toggled off.",
+      "description": "Neutralises the callback that zeroes out colour adjustments when LUT is toggled off.",
       "file_offset": "0x35A3480",
       "virtual_address": "0x1435A3E80",
       "original_hex": "40534883EC20",
@@ -148,34 +65,63 @@
     },
     {
       "target": "Insta360 Studio.exe",
-      "name": "filtersModifiable Getter Unlock",
-      "description": "Forces MediaProcessViewModel::filtersModifiable getter to return true (1), preventing Studio from greying out or disabling color adjustments when LUT is toggled off.",
-      "file_offset": "0x3011930",
-      "virtual_address": "0x143012330",
-      "original_hex": "0FB6411AC3",
-      "patched_hex": "B001C39090",
-      "instructions_original": "movzx eax, byte ptr [rcx+0x1a]; ret",
-      "instructions_patched": "mov al, 1; ret; nop; nop"
+      "type": "bytes",
+      "name": "Default Motion ND Off (New Clip Loader)",
+      "description": "Forces enableMotionBlur to 0 when a clip is opened so Motion ND always starts OFF, regardless of LUT state.",
+      "file_offset": "0x379FAB9",
+      "virtual_address": "0x1437A04B9",
+      "original_hex": "B201",
+      "patched_hex": "31D2",
+      "instructions_original": "mov dl, 1",
+      "instructions_patched": "xor edx, edx"
     },
     {
       "target": "Insta360 Studio.exe",
+      "type": "bytes",
+      "name": "Disable Slow-Mo Auto Motion ND",
+      "description": "Neutralises the stock helper that automatically switches Motion ND ON when playback speed exceeds 2x. The user's explicit toggle is now the only source of truth.",
+      "file_offset": "0x36A1520",
+      "virtual_address": "0x1436A1F20",
+      "original_hex": "48",
+      "patched_hex": "C3",
+      "instructions_original": "test rcx, rcx (function prologue)",
+      "instructions_patched": "ret"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "qml",
       "name": "In-App Native LUT Selector Dropdown",
-      "description": "Embeds native ColumnLayout and Loader inside InsDrawer, enabling the expand arrow and rendering preset cards + look dropdown.",
+      "description": "Embeds a native ColumnLayout + Loader inside InsDrawer, enabling the expand arrow and rendering preset cards + the look dropdown from Public/L.qml.",
       "file_offset": "0x6B31BEF",
-      "original_hex": "696D706F7274205174517569636B0D0A696D706F727420496E73545320312E300D0A696D706F727420496E73554920312E300D0A0D0A696D706F727420436F6D6D6F6E2E566965774D6F64656C20312E300D0A0D0A696D706F727420222E2E2F2E2E2F2E2E2F2E2E2F696E735F636F6E74726F6C2F636F6D6D6F6E2F636F6E7461696E6572220D0A0D0A496E73447261776572207B0D0A2020202069643A20726F6F740D0A0D0A2020202072657175697265642070726F7065727479204D6564696150726F63657373566965774D6F64656C20766965774D6F64656C0D0A0D0A202020207469746C653A2054532E696E7354722822726573746F72652E6C757422290D0A2020202076697369626C653A20766965774D6F64656C2E737570706F72744C75740D0A20202020636865636B65643A20766965774D6F64656C2E656E61626C654C75740D0A0D0A20202020436F6E6E656374696F6E73207B0D0A20202020202020207461726765743A20726F6F740D0A0D0A202020202020202066756E6374696F6E206F6E537769746368436C69636B656428636865636B656429207B0D0A202020202020202020202020766965774D6F64656C2E6D6F646966794C7574456E61626C6528636865636B6564290D0A202020202020202020202020766965774D6F64656C2E7265706F72744C7574456E61626C6528636865636B6564290D0A20202020202020207D0D0A202020207D0D0A7D0D0A",
-      "patched_hex": "696D706F7274205174517569636B0A696D706F7274205174517569636B2E4C61796F7574730A696D706F727420496E73545320312E300A696D706F727420436F6D6D6F6E2E566965774D6F64656C20312E300A696D706F727420222E2E2F2E2E2F2E2E2F2E2E2F696E735F636F6E74726F6C2F636F6D6D6F6E2F636F6E7461696E6572220A496E734472617765727B69643A723B72657175697265642070726F7065727479204D6564696150726F63657373566965774D6F64656C20766965774D6F64656C3B7469746C653A54532E696E7354722822726573746F72652E6C757422293B76697369626C653A747275653B636865636B65643A766965774D6F64656C2E656E61626C654C75740A436F6E6E656374696F6E737B7461726765743A723B66756E6374696F6E206F6E537769746368436C69636B65642863297B766965774D6F64656C2E6D6F646966794C7574456E61626C652863293B766965774D6F64656C2E7265706F72744C7574456E61626C652863297D7D0A436F6C756D6E4C61796F75747B4C61796F75742E66696C6C57696474683A747275650A4C6F616465727B4C61796F75742E66696C6C57696474683A747275653B736F757263653A2266696C653A2F2F2F433A2F55736572732F5075626C69632F4C2E716D6C223B6F6E4C6F616465643A7B6966286974656D296974656D2E766965774D6F64656C3D722E766965774D6F64656C7D7D7D7D20202020202020",
       "instructions_original": "Stock LutView.qml (InsDrawer without ColumnLayout)",
       "instructions_patched": "InsDrawer with ColumnLayout + Loader pointing to Public/L.qml"
     },
     {
       "target": "Insta360 Studio.exe",
+      "type": "qml",
       "name": "Export Dialog Noise Reduction Toggle (SingleVideoExport.qml)",
-      "description": "Embeds dynamic Noise Reduction checkbox directly below Bitrate setting in videoParamsGrid, defaulting to OFF (grain preserved, 2.4x export speed) and communicating state via background service / Public flag.",
+      "description": "Embeds a dynamic Noise Reduction checkbox below the Bitrate setting, defaulting to OFF and communicating state through the background service / Public flag.",
       "file_offset": "0x6B1AF65",
-      "original_hex": "zlib stream (uncompressed 50323 bytes, compressed 7281 bytes)",
-      "patched_hex": "zlib stream with Denoise row below bitrate (uncompressed 49911 bytes, compressed 6659 bytes + 622 padding zeros)",
       "instructions_original": "Stock SingleVideoExport.qml without denoise controls",
-      "instructions_patched": "SingleVideoExport.qml with Denoise label + InsMultiCheckBox below bitrate setting"
+      "instructions_patched": "SingleVideoExport.qml with Denoise label + InsMultiCheckBox below bitrate"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "qml",
+      "name": "Adjustments Unlock (QML Image Process gate)",
+      "description": "Forces the Image Process panel's filtersModifiable binding to true so Beauty, Motion ND, Colour Plus, Tone Mapping, Underwater and Colour Adjust are enabled with LUT off.",
+      "file_offset": "0x6B3205B",
+      "instructions_original": "readonly property bool filtersModifiable: MediaProcessViewModel.filtersModifiable",
+      "instructions_patched": "readonly property bool filtersModifiable: true"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "qml",
+      "name": "Colour Adjust Drawer Always Visible",
+      "description": "Forces the Colour Adjust drawer visible instead of binding it to MediaProcessViewModel.supportColorAdjust.",
+      "file_offset": "0x6B33440",
+      "instructions_original": "visible: MediaProcessViewModel.supportColorAdjust",
+      "instructions_patched": "visible: true"
     }
   ]
 }

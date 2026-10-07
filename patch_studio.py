@@ -47,6 +47,9 @@ def apply_patches(install_dir=DEFAULT_INSTALL_DIR, reverse=False):
         modified = False
 
         for p in file_patches:
+            if p.get("type") == "qml":
+                print(f"  [~] {p['name']}: QML resource patch (handled by the QML patcher, skipped here).")
+                continue
             offset = int(p["file_offset"], 16)
             orig_bytes = bytes.fromhex(p["original_hex"])
             patch_bytes = bytes.fromhex(p["patched_hex"])
