@@ -13,6 +13,7 @@ Item {
     property var lutLabels: []
     property int activeIndex: 0
     property bool isSwitching: false
+    property real previewVersion: 0
 
     function getVm() {
         if (root.viewModel) return root.viewModel
@@ -83,6 +84,9 @@ Item {
                     root.lutFiles = data.files
                     root.lutLabels = data.labels
                     root.activeIndex = data.active_index
+                    if (data.thumb_mtime !== undefined) {
+                        root.previewVersion = data.thumb_mtime
+                    }
                     lutCombo.model = data.labels
                     if (data.active_index >= 0 && data.active_index < data.labels.length) {
                         lutCombo.currentIndex = data.active_index
@@ -176,10 +180,10 @@ Item {
                     ]
 
                     delegate: Item {
+                        id: cardRoot
                         width: Math.floor((cardGrid.width - (3 * cardGrid.columnSpacing)) / 4)
                         height: 52
 
-                        property var grad: root.getGradientColors(index)
                         property string cardLabel: {
                             var n = modelData || ""
                             if (n.indexOf(" ") > 0) {
@@ -197,15 +201,31 @@ Item {
                                 width: parent.width
                                 height: 34
                                 radius: 6
-                                gradient: Gradient {
-                                    GradientStop { position: 0.0; color: grad.c1 }
-                                    GradientStop { position: 1.0; color: grad.c2 }
+                                clip: true
+                                color: "#1c1c1e"
+
+                                // Fallback gradient while the preview loads / if unavailable
+                                Rectangle {
+                                    anchors.fill: parent
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.0; color: root.getGradientColors(index).c1 }
+                                        GradientStop { position: 1.0; color: root.getGradientColors(index).c2 }
+                                    }
+                                }
+
+                                // Live preview: the current clip thumbnail with this LUT applied
+                                Image {
+                                    anchors.fill: parent
+                                    source: "http://127.0.0.1:8999/preview?index=" + index + "&v=" + root.previewVersion
+                                    asynchronous: true
+                                    cache: true
+                                    fillMode: Image.PreserveAspectCrop
+                                    visible: status === Image.Ready
                                 }
 
                                 // Hover brightness
                                 Rectangle {
                                     anchors.fill: parent
-                                    radius: 6
                                     color: "#ffffff"
                                     opacity: cardMouseArea.containsMouse && root.activeIndex !== index ? 0.15 : 0.0
                                 }
@@ -213,7 +233,6 @@ Item {
                                 // Active Yellow Border (AquaVision style)
                                 Rectangle {
                                     anchors.fill: parent
-                                    radius: 6
                                     color: "transparent"
                                     border.color: "#ffcc00"
                                     border.width: 2
@@ -233,7 +252,7 @@ Item {
                             }
 
                             Text {
-                                text: cardLabel
+                                text: cardRoot.cardLabel
                                 color: root.activeIndex === index ? "#ffcc00" : "#8e8e93"
                                 font.pixelSize: 9
                                 elide: Text.ElideRight

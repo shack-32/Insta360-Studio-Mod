@@ -3,14 +3,34 @@ import sys
 import json
 import shutil
 import re
+import glob
+import time
+import io
+import threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
+
+try:
+    import numpy as np
+    from PIL import Image, ImageOps
+except Exception:  # pragma: no cover - optional preview support
+    np = None
+    Image = None
+    ImageOps = None
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 CUSTOM_LUTS_DIR = os.path.join(SCRIPT_DIR, "Custom_LUTs")
 STUDIO_ILOG_DIR = r"C:\Program Files\Insta360 Studio\data\i_log"
 LOG_FILE = os.path.join(SCRIPT_DIR, "lut_service.log")
 PORT = 8999
+
+# Studio caches per-clip thumbnails here; the most recently written one is the
+# best proxy for the clip the user currently has open.
+FOOTAGE_PROJECT_DIR = os.path.join(os.path.expanduser("~"), "Documents", "Insta360", "Studio", "FootageProject")
+PREVIEW_SIZE = (160, 90)
+_preview_cache = {}
+_lut_cache = {}
+_preview_lock = threading.Lock()
 
 TARGET_LUTS = [
     "X5_I-Log_To_Rec.709_V1.0.cube",
@@ -188,6 +208,152 @@ def get_active_index(files):
         pass
     return 0
 
+
+# ---------------------------------------------------------------------------
+# Thumbnail preview support
+#   Renders each LUT over the most recent Studio clip thumbnail so the look
+#   cards show a real image instead of an abstract colour swatch.
+# ---------------------------------------------------------------------------
+def find_current_thumbnail():
+    """Return (path, mtime) of the most recently written Studio thumbnail."""
+    if not os.path.isdir(FOOTAGE_PROJECT_DIR):
+        return None, 0.0
+    patterns = [
+        os.path.join(FOOTAGE_PROJECT_DIR, "*", "thumbnail", "preview_cover.jpg"),
+        os.path.join(FOOTAGE_PROJECT_DIR, "*", "thumbnail", "seek_0.jpg"),
+        os.path.join(FOOTAGE_PROJECT_DIR, "*", "thumbnail", "simple_cover.jpg"),
+    ]
+    for pattern in patterns:
+        files = glob.glob(pattern)
+        if files:
+            latest = max(files, key=os.path.getmtime)
+            return latest, os.path.getmtime(latest)
+    return None, 0.0
+
+
+def load_cube_array(path):
+    """Parse a .cube file into a float32 (N, N, N, 3) numpy array."""
+    if np is None:
+        return None
+    size = None
+    data = []
+    try:
+        with open(path, "r", encoding="latin1") as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                if s.startswith("LUT_3D_SIZE"):
+                    parts = s.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        size = int(parts[1])
+                    continue
+                if s.startswith("TITLE") or s.startswith("DOMAIN_") or s.startswith("LUT_1D_"):
+                    continue
+                parts = s.split()
+                if len(parts) >= 3:
+                    try:
+                        data.append((float(parts[0]), float(parts[1]), float(parts[2])))
+                    except ValueError:
+                        pass
+    except Exception:
+        return None
+    if not size or len(data) != size ** 3:
+        return None
+    # .cube ordering: red changes fastest, then green, then blue.
+    return np.asarray(data, dtype=np.float32).reshape((size, size, size, 3))
+
+
+def get_lut_array(path):
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return None
+    key = (path, mtime)
+    with _preview_lock:
+        cached = _lut_cache.get(key)
+    if cached is not None:
+        return cached
+    arr = load_cube_array(path)
+    if arr is not None:
+        with _preview_lock:
+            if len(_lut_cache) > 128:
+                _lut_cache.clear()
+            _lut_cache[key] = arr
+    return arr
+
+
+def apply_lut_to_image(img, lut):
+    """Apply a 3D LUT to a PIL RGB image using trilinear interpolation."""
+    arr = np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
+    n = lut.shape[0]
+    r = arr[..., 0] * (n - 1)
+    g = arr[..., 1] * (n - 1)
+    b = arr[..., 2] * (n - 1)
+
+    r0 = np.floor(r).astype(np.int32)
+    g0 = np.floor(g).astype(np.int32)
+    b0 = np.floor(b).astype(np.int32)
+    r1 = np.minimum(r0 + 1, n - 1)
+    g1 = np.minimum(g0 + 1, n - 1)
+    b1 = np.minimum(b0 + 1, n - 1)
+
+    dr = (r - r0)[..., None]
+    dg = (g - g0)[..., None]
+    db = (b - b0)[..., None]
+
+    c00 = lut[b0, g0, r0] * (1 - dr) + lut[b0, g0, r1] * dr
+    c01 = lut[b1, g0, r0] * (1 - dr) + lut[b1, g0, r1] * dr
+    c10 = lut[b0, g1, r0] * (1 - dr) + lut[b0, g1, r1] * dr
+    c11 = lut[b1, g1, r0] * (1 - dr) + lut[b1, g1, r1] * dr
+    c0 = c00 * (1 - dg) + c10 * dg
+    c1 = c01 * (1 - dg) + c11 * dg
+    out = c0 * (1 - db) + c1 * db
+    out = np.clip(out, 0.0, 1.0)
+    return Image.fromarray((out * 255.0 + 0.5).astype(np.uint8), "RGB")
+
+
+def render_lut_preview(index, files, force=False):
+    """Return JPEG bytes for `files[index]` applied over the current thumbnail."""
+    if Image is None or np is None:
+        return None
+    if not (0 <= index < len(files)):
+        return None
+    thumb_path, thumb_mtime = find_current_thumbnail()
+    if thumb_path is None:
+        return None
+    lut_path = os.path.join(CUSTOM_LUTS_DIR, files[index])
+    if not os.path.exists(lut_path):
+        return None
+
+    key = (files[index], thumb_path, round(thumb_mtime, 3))
+    if not force:
+        with _preview_lock:
+            cached = _preview_cache.get(key)
+        if cached is not None:
+            return cached
+
+    lut = get_lut_array(lut_path)
+    if lut is None:
+        return None
+    try:
+        with Image.open(thumb_path) as img:
+            img = ImageOps.fit(img.convert("RGB"), PREVIEW_SIZE, Image.LANCZOS)
+            result = apply_lut_to_image(img, lut)
+    except Exception as exc:
+        log(f"Preview error for {files[index]}: {exc}")
+        return None
+
+    buf = io.BytesIO()
+    result.save(buf, format="JPEG", quality=88)
+    data = buf.getvalue()
+    with _preview_lock:
+        if len(_preview_cache) > 256:
+            _preview_cache.clear()
+        _preview_cache[key] = data
+    return data
+
+
 class LutRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -223,17 +389,50 @@ class LutRequestHandler(BaseHTTPRequestHandler):
         elif path in ("/list", "/rescan"):
             labels = [format_lut_label(f) for f in files]
             active_idx = get_active_index(files)
+            thumb_path, thumb_mtime = find_current_thumbnail()
             resp = json.dumps({
                 "files": files,
                 "labels": labels,
                 "active_index": active_idx,
-                "count": len(files)
+                "count": len(files),
+                "thumb_mtime": round(thumb_mtime, 3),
+                "has_thumbnail": thumb_path is not None
             }).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(resp)))
             self.end_headers()
             self.wfile.write(resp)
+
+        elif path == "/preview":
+            try:
+                idx = int(query.get("index", [0])[0])
+            except ValueError:
+                idx = 0
+            data = render_lut_preview(idx, files)
+            if data is None and Image is not None:
+                # Fall back to the raw thumbnail so the cards still show a frame.
+                thumb_path, _ = find_current_thumbnail()
+                if thumb_path:
+                    try:
+                        with Image.open(thumb_path) as img:
+                            img = ImageOps.fit(img.convert("RGB"), PREVIEW_SIZE, Image.LANCZOS)
+                            buf = io.BytesIO()
+                            img.save(buf, format="JPEG", quality=88)
+                            data = buf.getvalue()
+                    except Exception:
+                        data = None
+            if data is None:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
 
         elif path == "/reset":
             ok = reset_to_stock()

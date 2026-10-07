@@ -19,6 +19,10 @@ Advanced reverse-engineered performance optimizations, export enhancements, Moti
   - Integrated directly inside the native **Restore LUT** drawer (`InsDrawer`) in the right sidebar.
   - Matches Insta360 Studio's native dark-theme styling seamlessly.
   - Switch looks on the fly—preview canvas updates instantly in real time without restarting the app!
+- **🖼️ Live LUT Thumbnail Previews**:
+  - Every look card renders the **current clip thumbnail with that LUT applied** instead of an abstract colour swatch.
+  - The local service applies the 3D LUT with trilinear interpolation (`/preview?index=N`) and caches the result for instant scrolling.
+  - Previews refresh automatically when you open a different clip.
 - **🎬 Universal Custom LUT Pipeline**:
   - Unlocks the **Restore LUT** engine for **all** footage (Single Lens, 360°, Flat, Non-Log, Standard profiles).
   - Bakes your custom 3D LUTs directly into final exported videos (`.mp4`, ProRes, etc.), not just preview.
@@ -29,9 +33,9 @@ Advanced reverse-engineered performance optimizations, export enhancements, Moti
   - Decoupled from the LUT switch: tweak Exposure, Contrast, Saturation, Brilliance, Highlights, Shadows, and Color Plus whether the LUT is **ON** or **OFF**.
   - Both the C++ `filtersModifiable` gate **and** the Qt/QML Image Process panel gate are unlocked, so the sliders are never greyed out.
   - Turning the LUT off will **never** wipe or grey out your custom color adjustments.
-- **🖥️ Unified Mod Launcher & Control Panel (`Insta360 Mod Launcher.bat`)**:
-  - Real-time status dashboard displaying LUT server port, loaded LUT count, Fast Export mod status, Motion ND export status, and EXE patch status.
-  - Segmented control for 1-click launching, toggling individual features, or performing a clean factory reset.
+- **🖥️ Simple 4-Option Launcher (`Insta360 Mod Launcher.bat`)**:
+  - Launch App / Start Server / Apply Tweaks / Restore to Stock.
+  - One click to deploy or cleanly uninstall all binaries and QML mods.
 - **📁 Dynamic LUT Library**:
   - Automatically rescans `Custom_LUTs/` on every launch—drop any `.cube` file into the folder and it appears immediately in the app.
 
@@ -40,7 +44,7 @@ Advanced reverse-engineered performance optimizations, export enhancements, Moti
 ## 🚀 Quick Start (Launcher & Control Panel)
 
 ### Primary Recommended Method: Mod Launcher
-Double-click **`Insta360 Mod Launcher.bat`** in the mod directory. It self-elevates to Administrator when needed.
+Double-click **`Insta360 Mod Launcher.bat`** in the mod directory. If a Program Files write is denied, right-click the launcher and choose **Run as administrator**.
 
 ```
 ==========================================================
@@ -68,9 +72,11 @@ Double-click **`Insta360 Mod Launcher.bat`** in the mod directory. It self-eleva
 2. Open any video clip (Single Lens, 360°, Flat, or Standard).
 3. In the right sidebar panel, click **Restore LUT** to expand the drawer.
 4. Toggle the switch to **ON**.
-5. Select your desired look from the dropdown (e.g. Kodak 2383, CineStill 800T, Analog Film, Teal & Orange, etc.).
+5. The look cards show a **live thumbnail of your current clip with each LUT applied**; select your desired look from the cards or the dropdown (e.g. Kodak 2383, CineStill 800T, Analog Film, Teal & Orange, etc.).
 6. The preview updates instantly in real time!
 7. Click **Export**—your video exports at **2.4× speed** with your custom LUT baked in, and without any unwanted Motion ND blur.
+
+> The look-card previews are generated locally by `lut_service.py` from the most recent Studio thumbnail. They require `Pillow` and `numpy` (both are bundled with the standard Python install used by the launcher; if either is missing the cards gracefully fall back to colour swatches).
 
 ---
 
