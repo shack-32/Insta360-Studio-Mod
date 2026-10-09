@@ -63,12 +63,20 @@ Advanced reverse-engineered performance optimizations, dynamic export noise redu
 | Requirement | Specification | Details |
 | :--- | :--- | :--- |
 | **Operating System** | Windows 10 / 11 (64-bit) | Tested on Windows 10 x64 and Windows 11 x64. |
-| **Target Application** | Insta360 Studio for Windows | Installed at `C:\Program Files\Insta360 Studio`. |
+| **Target Application** | **Insta360 Studio v6.0.5** (Strict Requirement) | Must be version **6.0.5** (`RC_build14`). Installed at `C:\Program Files\Insta360 Studio`. |
+| **Download Link** | [Official Insta360 Studio 6.0.5 Installer](https://wassets.insta360.com/common/7ae49bf3cf1a4127a9b21dc4ee48e53b/Insta360_Studio_6.0.5_release_insta360(RC_build14)_20260914_172337_1789378071561.exe) | Direct official download link for the required build. |
 | **Privileges** | Administrator Rights | Required for deploying patched binaries to `C:\Program Files` and `C:\Users\Public`. |
 | **Python Runtime** | Python 3.8 or higher | Required for the local background LUT service (`pythonw.exe`). Must be accessible via PATH. |
 | **Python Libraries** *(Optional)* | `Pillow` and `numpy` | Enables live video thumbnail rendering for LUT cards (`pip install pillow numpy`). If absent, cards safely fall back to color swatches. |
 | **PowerShell** | PowerShell 5.1+ | Standard on Windows 10/11. |
 | **Network Ports** | Localhost Port `8999` | Used by `lut_service.py` for local inter-process communication between QML and the mod engine. |
+
+> [!IMPORTANT]
+> **Strict Version Requirement: Insta360 Studio 6.0.5**
+> All binary offsets, virtual addresses, instruction trampolines, and Qt/QML resources in this suite are specifically reverse-engineered and compiled for **Insta360 Studio version 6.0.5** (`release_insta360(RC_build14)_20260914_172337`). Older or newer releases have different binary memory layouts and will fail byte verification.
+>
+> 📥 **Direct Installer Download**:
+> [Insta360_Studio_6.0.5_release_insta360(RC_build14)_20260914_172337_1789378071561.exe](https://wassets.insta360.com/common/7ae49bf3cf1a4127a9b21dc4ee48e53b/Insta360_Studio_6.0.5_release_insta360(RC_build14)_20260914_172337_1789378071561.exe)
 
 ---
 
@@ -283,6 +291,9 @@ If it does not return `status: ok`, launch the server via option `[2]` in `Insta
 
 #### Q: How do I verify my export speedup?
 **A**: Export any 1-minute clip with the **Noise Reduction** checkbox unchecked, then export the same clip with the box checked. You will notice the unchecked export finishes in less than half the time (typically a 55–60% reduction in rendering time).
+
+#### Q: Can I use this mod with a different version of Insta360 Studio (e.g. 5.x or another 6.x release)?
+**A**: No. The binary patches, PE offsets, and QML resource blocks in `patches.json` are strictly mapped to **Insta360 Studio v6.0.5** (`release_insta360(RC_build14)_20260914_172337`). Applying these patches to a different version will result in byte mismatch errors or instability. Ensure you are running version 6.0.5 via the [Official 6.0.5 Installer Link](https://wassets.insta360.com/common/7ae49bf3cf1a4127a9b21dc4ee48e53b/Insta360_Studio_6.0.5_release_insta360(RC_build14)_20260914_172337_1789378071561.exe).
 
 ---
 
