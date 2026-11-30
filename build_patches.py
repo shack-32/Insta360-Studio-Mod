@@ -1,11 +1,9 @@
 import os
-import sys
 import struct
 import zlib
 import re
 import capstone
 
-# Paths
 MOD_DIR = os.path.dirname(os.path.abspath(__file__))
 INSTALL_DIR = r"C:\Program Files\Insta360 Studio"
 
@@ -17,22 +15,58 @@ DLL_TARGET = os.path.join(INSTALL_DIR, "studio_worker.dll")
 DLL_MOD = os.path.join(MOD_DIR, "studio_worker_nodenoise.dll")
 DLL_STOCK = os.path.join(MOD_DIR, "studio_worker_stock.dll")
 
-QML_PATH = os.path.join(MOD_DIR, "SingleVideoExport.qml")
-
 # ---------------------------------------------------------
-# 1. Build Modified QML Payload
+# 6.0.8 QML Resource Offsets (zlib stream offsets)
 # ---------------------------------------------------------
-def get_qml_payload():
-    with open(QML_PATH, "r", encoding="utf-8") as f:
-        text = f.read()
+QML_SINGLE_PROJECT_EXPORT_ZLIB = 0x6C9B051
+QML_BATCH_EXPORT_ZLIB = 0x6CA4EC4
+QML_LUT_VIEW_LEN_OFF = 0x6CB3352  # uncompressed (536 bytes)
+QML_IMAGE_PROCESS_ZLIB = 0x6CB37CA
+QML_COLOR_ADJUST_ZLIB = 0x6CB4BAF
 
-    old_encoding = (
-        "                    // Row 7: \u7f16\u7801\u683c\u5f0f\uff08\u652f\u6301\u9884\u8bbe\uff0c\u5728\u6df1\u8272\u77e9\u5f62\u5185\uff09\n"
+LUT_VIEW_PATCHED = (
+    'import QtQuick\n'
+    'import QtQuick.Layouts\n'
+    'import InsTS 1.0\n'
+    'import Common.ViewModel 1.0\n'
+    'import "../../../../ins_control/common/container"\n'
+    'InsDrawer{id:r;required property MediaProcessViewModel viewModel;title:TS.insTr("restore.lut");visible:true;checked:viewModel.enableLut\n'
+    'Connections{target:r;function onSwitchClicked(c){viewModel.modifyLutEnable(c);viewModel.reportLutEnable(c)}}\n'
+    'ColumnLayout{Layout.fillWidth:true\n'
+    'Loader{Layout.fillWidth:true;source:"file:///C:/Users/Public/L.qml";onLoaded:{if(item)item.viewModel=r.viewModel}}}}'
+).encode("utf-8")
+
+
+def _patch_zlib_qml(data, zlib_off, transform_fn, label, strip_comments=True):
+    cap = struct.unpack_from(">I", data, zlib_off - 8)[0] - 4
+    orig_bytes = zlib.decompress(bytes(data[zlib_off:zlib_off + cap]))
+    orig_text = orig_bytes.decode("utf-8")
+    mod_text = transform_fn(orig_text)
+    if mod_text == orig_text:
+        print(f"  [=] QML {label}: already patched or no change")
+        return False
+    if strip_comments:
+        mod_text = re.sub(r'// [^\n]*\n', '\n', mod_text)
+    clean_bytes = mod_text.encode("utf-8")
+    comp = zlib.compress(clean_bytes, 9)
+    if len(comp) > cap:
+        raise ValueError(f"QML {label} compressed size {len(comp)} exceeds capacity {cap}!")
+    data[zlib_off:zlib_off + cap] = comp + b"\x00" * (cap - len(comp))
+    struct.pack_into(">I", data, zlib_off - 4, len(clean_bytes))
+    print(f"  [+] QML {label}: unc {len(orig_bytes)}->{len(clean_bytes)}, comp {len(comp)}/{cap}")
+    return True
+
+
+def _patch_single_and_project_export(text):
+    t = text.replace("\r\n", "\n")
+    old_enc = (
+        "                    // Row 7（项目模式为 Row 4）: 编码格式（支持预设，在深色矩形内）\n"
         "                    InsLabel {\n"
         "                        Layout.row: 7"
     )
-
-    new_section = (
+    if old_enc not in t:
+        raise ValueError("old_enc not found in SingleVideoExportSettingPage.qml")
+    new_sec = (
         "                    // Row 7: Denoise Toggle\n"
         "                    InsLabel {\n"
         "                        Layout.row: 7\n"
@@ -63,20 +97,25 @@ def get_qml_payload():
         "                            }\n"
         "                        }\n"
         "                    }\n\n"
-        "                    // Row 8: \u7f16\u7801\u683c\u5f0f\n"
+        "                    // Row 8: 编码格式\n"
         "                    InsLabel {\n"
         "                        Layout.row: 8"
     )
-
-    if old_encoding not in text:
-        raise ValueError("old_encoding not found in SingleVideoExport.qml")
-    mod = text.replace(old_encoding, new_section, 1)
+    t = t.replace(old_enc, new_sec, 1)
 
     old_combo = "                    InsComboBox {\n                        id: encodeFormatCombox\n                        Layout.row: 7"
     new_combo = "                    InsComboBox {\n                        id: encodeFormatCombox\n                        Layout.row: 8"
-    if old_combo not in mod:
-        raise ValueError("old_combo not found in SingleVideoExport.qml")
-    mod = mod.replace(old_combo, new_combo, 1)
+    if old_combo not in t:
+        raise ValueError("old_combo not found in SingleVideoExportSettingPage.qml")
+    t = t.replace(old_combo, new_combo, 1)
+
+    old_cs_lbl = "                    // Row 8: 色彩空间"
+    pos_cs = t.find(old_cs_lbl)
+    pos_row13 = t.find("// Row 13:", pos_cs)
+    if pos_cs == -1 or pos_row13 == -1:
+        raise ValueError("Color space block not found in SingleVideoExportSettingPage.qml")
+    cs_block = t[pos_cs:pos_row13].replace("Layout.row: 8", "Layout.row: 9")
+    t = t[:pos_cs] + cs_block + t[pos_row13:]
 
     root_anchor = "    function onDialogClosing() {"
     methods = (
@@ -102,31 +141,111 @@ def get_qml_payload():
         "    }\n\n"
         "    function onDialogClosing() {"
     )
-    if root_anchor not in mod:
-        raise ValueError("root_anchor not found in SingleVideoExport.qml")
-    mod = mod.replace(root_anchor, methods, 1)
+    if root_anchor not in t:
+        raise ValueError("root_anchor not found in SingleVideoExportSettingPage.qml")
+    t = t.replace(root_anchor, methods, 1)
 
-    on_comp_anchor = "Qt.callLater(syncAllComboBoxes)"
-    new_on_comp = "Qt.callLater(syncAllComboBoxes)\n        Qt.callLater(root.checkDenoiseState)"
-    if on_comp_anchor not in mod:
-        raise ValueError("on_comp_anchor not found in SingleVideoExport.qml")
-    mod = mod.replace(on_comp_anchor, new_on_comp, 1)
+    on_comp = "Qt.callLater(syncAllComboBoxes)"
+    if on_comp not in t:
+        raise ValueError("on_comp not found in SingleVideoExportSettingPage.qml")
+    t = t.replace(on_comp, "Qt.callLater(syncAllComboBoxes)\n        Qt.callLater(root.checkDenoiseState)", 1)
+    return t
 
-    clean = re.sub(r'// [^\n]*\n', '\n', mod)
-    clean_bytes = clean.encode("utf-8")
-    comp = zlib.compress(clean_bytes, 9)
-    if len(comp) > 7281:
-        raise ValueError(f"Compressed size {len(comp)} exceeds 7281 bytes!")
-    padded = comp + b"\x00" * (7281 - len(comp))
-    return len(clean_bytes), padded
 
-# ---------------------------------------------------------
-# 2. Build studio_worker Hook Code
-# ---------------------------------------------------------
+def _patch_batch_export(text):
+    t = text.replace("\r\n", "\n")
+    imp_anchor = 'import "../../../ins_control/common/text"'
+    if imp_anchor not in t:
+        raise ValueError("imp_anchor not found in ExportSettingCommon")
+    t = t.replace(imp_anchor, imp_anchor + '\nimport "../../../ins_control/common/check_box"', 1)
+
+    comp_anchor = "    Component.onCompleted: {\n        root.ready = true\n    }"
+    if comp_anchor not in t:
+        raise ValueError("comp_anchor not found in ExportSettingCommon")
+    methods = (
+        "    function checkDenoiseState() {\n"
+        "        var xhr = new XMLHttpRequest();\n"
+        "        xhr.open('GET', 'http://127.0.0.1:8999/denoise', true);\n"
+        "        xhr.onreadystatechange = function() {\n"
+        "            if (xhr.readyState === XMLHttpRequest.DONE && xhr.status === 200) {\n"
+        "                try {\n"
+        "                    var resp = JSON.parse(xhr.responseText);\n"
+        "                    if (typeof resp.enabled !== 'undefined') {\n"
+        "                        denoiseCheckBox.checked = !!resp.enabled;\n"
+        "                    }\n"
+        "                } catch(e) {}\n"
+        "            }\n"
+        "        };\n"
+        "        xhr.send();\n"
+        "    }\n\n"
+        "    function setDenoiseState(enabled) {\n"
+        "        var xhr = new XMLHttpRequest();\n"
+        "        xhr.open('GET', 'http://127.0.0.1:8999/denoise?enabled=' + (enabled ? '1' : '0'), true);\n"
+        "        xhr.send();\n"
+        "    }\n\n"
+        "    Component.onCompleted: {\n        root.ready = true\n        Qt.callLater(root.checkDenoiseState)\n    }"
+    )
+    t = t.replace(comp_anchor, methods, 1)
+
+    enc_anchor = "            BatchOptionComboBox {\n                id: encodeFormatBox"
+    if enc_anchor not in t:
+        raise ValueError("enc_anchor not found in ExportSettingCommon")
+    denoise_row = (
+        "            RowLayout {\n"
+        "                visible: root.videoOptions\n"
+        "                Layout.fillWidth: true\n"
+        "                spacing: 8\n"
+        "                InsLabel {\n"
+        "                    Layout.alignment: Qt.AlignVCenter\n"
+        "                    Layout.maximumWidth: 100\n"
+        "                    color: InsUI.colorStandardSubtext\n"
+        "                    text: \"Denoise:\"\n"
+        "                }\n"
+        "                InsMultiCheckBox {\n"
+        "                    id: denoiseCheckBox\n"
+        "                    checked: false\n"
+        "                    text: \"Noise Reduction (Default OFF = Grain, 2.4x Speed)\"\n"
+        "                    onToggled: {\n"
+        "                        root.setDenoiseState(checked)\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n\n"
+    )
+    t = t.replace(enc_anchor, denoise_row + enc_anchor, 1)
+    return t
+
+
+def apply_qml_patches_to_exe(data):
+    _patch_zlib_qml(data, QML_SINGLE_PROJECT_EXPORT_ZLIB, _patch_single_and_project_export, "SingleVideo & Project Export")
+    _patch_zlib_qml(data, QML_BATCH_EXPORT_ZLIB, _patch_batch_export, "Batch Export (ExportSettingCommon)")
+    _patch_zlib_qml(
+        data,
+        QML_IMAGE_PROCESS_ZLIB,
+        lambda s: s.replace("readonly property bool filtersModifiable: MediaProcessViewModel.filtersModifiable", "readonly property bool filtersModifiable: true"),
+        "ImageProcess filtersModifiable",
+        strip_comments=False,
+    )
+    _patch_zlib_qml(
+        data,
+        QML_COLOR_ADJUST_ZLIB,
+        lambda s: s.replace("visible: MediaProcessViewModel.supportColorAdjust", "visible: true"),
+        "ColorAdjust visible",
+        strip_comments=False,
+    )
+
+    # Uncompressed LutView.qml
+    slot_len = struct.unpack_from(">I", data, QML_LUT_VIEW_LEN_OFF)[0]
+    if slot_len != 536:
+        raise ValueError(f"Unexpected LutView.qml slot_len={slot_len} at 0x{QML_LUT_VIEW_LEN_OFF:X}")
+    padded_lut = LUT_VIEW_PATCHED + b" " * (slot_len - len(LUT_VIEW_PATCHED))
+    data[QML_LUT_VIEW_LEN_OFF + 4:QML_LUT_VIEW_LEN_OFF + 4 + slot_len] = padded_lut
+    print(f"  [+] QML LutView.qml: {len(LUT_VIEW_PATCHED)}/{slot_len} bytes")
+
+
 def get_worker_patch():
-    cave_va = 0x186A6F150
-    iat_va = 0x186A70570
-    func_va = 0x1831CF130
+    cave_va = 0x186AA68A0
+    iat_va = 0x186AA7510
+    func_va = 0x18318F240
 
     flag_str = b"C:\\Users\\Public\\denoise.flag\x00"
     flag_offset = 0x28
@@ -138,46 +257,30 @@ def get_worker_patch():
     disp_je = 0x24 - (0x18 + 2)
 
     cave_code = bytearray()
-    cave_code += bytes([0x48, 0x83, 0xEC, 0x28])                     # 0x00: sub rsp, 0x28
-    cave_code += bytes([0x48, 0x8D, 0x0D]) + struct.pack('<i', disp_flag) # 0x04: lea rcx, [rip + disp_flag]
-    cave_code += bytes([0xFF, 0x15]) + struct.pack('<i', disp_iat)        # 0x0B: call qword ptr [rip + disp_iat]
-    cave_code += bytes([0x48, 0x83, 0xC4, 0x28])                     # 0x11: add rsp, 0x28
-    cave_code += bytes([0x83, 0xF8, 0xFF])                           # 0x15: cmp eax, -1
-    cave_code += bytes([0x74, disp_je])                              # 0x18: je 0x24
-    cave_code += bytes([0x89, 0xDA])                                 # 0x1A: mov edx, ebx
-    cave_code += bytes([0x48, 0x89, 0xF1])                           # 0x1C: mov rcx, rsi
-    cave_code += bytes([0xE9]) + struct.pack('<i', disp_func)        # 0x1F: jmp func_va
-    cave_code += bytes([0x31, 0xC0])                                 # 0x24: xor eax, eax
-    cave_code += bytes([0xC3])                                       # 0x26: ret
-    cave_code += bytes([0x90])                                       # 0x27: nop
-    cave_code += flag_str                                            # 0x28: string
+    cave_code += bytes([0x48, 0x83, 0xEC, 0x28])
+    cave_code += bytes([0x48, 0x8D, 0x0D]) + struct.pack('<i', disp_flag)
+    cave_code += bytes([0xFF, 0x15]) + struct.pack('<i', disp_iat)
+    cave_code += bytes([0x48, 0x83, 0xC4, 0x28])
+    cave_code += bytes([0x83, 0xF8, 0xFF])
+    cave_code += bytes([0x74, disp_je])
+    cave_code += bytes([0x89, 0xDA])
+    cave_code += bytes([0x48, 0x89, 0xF1])
+    cave_code += bytes([0xE9]) + struct.pack('<i', disp_func)
+    cave_code += bytes([0x31, 0xC0, 0xC3, 0x90])
+    cave_code += flag_str
 
-    # Call site patch at file offset 0x31CEC0E (VA 0x1831CF60E)
-    call_site_va = 0x1831CF60E
+    call_site_va = 0x18318F71E
     disp_call = cave_va - (call_site_va + 5)
     call_patch = bytes([0xE8]) + struct.pack('<i', disp_call)
 
-    # Function prologue restore at 0x31CE730 (VA 0x1831CF130)
-    prologue_restore = bytes([0x48, 0x89, 0x5C, 0x24, 0x18, 0x55])
+    return cave_code, call_patch
 
-    return cave_code, call_patch, prologue_restore
 
-# ---------------------------------------------------------
-# Verification & Self-Test
-# ---------------------------------------------------------
 if __name__ == "__main__":
-    uncomp_len, qml_payload = get_qml_payload()
-    print(f"QML Payload: uncompressed={uncomp_len}, compressed_padded={len(qml_payload)}")
-    assert len(qml_payload) == 7281
-
-    cave_code, call_patch, prologue = get_worker_patch()
-    print(f"Cave code size: {len(cave_code)} bytes, Call patch: {call_patch.hex()}, Prologue: {prologue.hex()}")
-
+    cave_code, call_patch = get_worker_patch()
+    print(f"Cave code size: {len(cave_code)} bytes, Call patch: {call_patch.hex()}")
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
-    print("\n--- Cave Helper Disassembly ---")
-    for i in md.disasm(cave_code[:0x28], 0x186A6F150):
+    for i in md.disasm(cave_code[:0x28], 0x186AA68A0):
         print(f"0x{i.address:X}: {i.mnemonic} {i.op_str}")
-
-    print("\n--- Call Site Disassembly ---")
-    for i in md.disasm(call_patch, 0x1831CF60E):
+    for i in md.disasm(call_patch, 0x18318F71E):
         print(f"0x{i.address:X}: {i.mnemonic} {i.op_str}")

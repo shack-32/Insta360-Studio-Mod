@@ -495,6 +495,32 @@ class LutRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(resp)
 
+        elif path == "/nothumb":
+            flag_file = r"C:\Users\Public\nothumb.flag"
+            if "disabled" in query:
+                val = query["disabled"][0].strip().lower()
+                if val in ("1", "true", "yes", "on"):
+                    try:
+                        with open(flag_file, "wb") as f:
+                            f.write(b"1")
+                        log("Background Thumbnails & Waveforms DISABLED (C:\\Users\\Public\\nothumb.flag created)")
+                    except Exception as e:
+                        log(f"Error creating nothumb flag: {e}")
+                else:
+                    if os.path.exists(flag_file):
+                        try:
+                            os.remove(flag_file)
+                            log("Background Thumbnails & Waveforms ENABLED (C:\\Users\\Public\\nothumb.flag removed)")
+                        except Exception as e:
+                            log(f"Error removing nothumb flag: {e}")
+            is_disabled = os.path.exists(flag_file)
+            resp = json.dumps({"status": "ok", "disabled": is_disabled}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+
         else:
             self.send_response(404)
             self.end_headers()

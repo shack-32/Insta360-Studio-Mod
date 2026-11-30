@@ -1,12 +1,11 @@
 import os
-import sys
-import struct
-import zlib
-import re
+import json
 import shutil
+import subprocess
 
 MOD_DIR = os.path.dirname(os.path.abspath(__file__))
 INSTALL_DIR = r"C:\Program Files\Insta360 Studio"
+PATCHES_FILE = os.path.join(MOD_DIR, "patches.json")
 
 EXE_TARGET = os.path.join(INSTALL_DIR, "Insta360 Studio.exe")
 EXE_MOD = os.path.join(MOD_DIR, "Insta360 Studio_lutmod.exe")
@@ -16,45 +15,70 @@ DLL_TARGET = os.path.join(INSTALL_DIR, "studio_worker.dll")
 DLL_MOD = os.path.join(MOD_DIR, "studio_worker_nodenoise.dll")
 DLL_STOCK = os.path.join(MOD_DIR, "studio_worker_stock.dll")
 
-from build_patches import get_qml_payload, get_worker_patch
+from build_patches import apply_qml_patches_to_exe
 
-def patch_exe(file_path):
-    print(f"Patching EXE: {file_path}")
-    uncomp_len, qml_payload = get_qml_payload()
-    with open(file_path, "r+b") as f:
-        # 1. Update uncompressed length at 0x6B1AF61
-        f.seek(0x6B1AF61)
-        f.write(struct.pack('>I', uncomp_len))
-        # 2. Write compressed QML at 0x6B1AF65
-        f.seek(0x6B1AF65)
-        f.write(qml_payload)
-    print(f" -> Successfully patched QML export dialog into {file_path} (uncompressed={uncomp_len}, compressed={len(qml_payload)})")
 
-def patch_worker_dll(file_path):
-    print(f"Patching Worker DLL: {file_path}")
-    cave_code, call_patch, prologue = get_worker_patch()
-    with open(file_path, "r+b") as f:
-        # 1. Restore prologue at 0x31CE730
-        f.seek(0x31CE730)
-        f.write(prologue)
-        # 2. Patch call site at 0x31CEC0E
-        f.seek(0x31CEC0E)
-        f.write(call_patch)
-        # 3. Write cave helper at 0x6A6E750
-        f.seek(0x6A6E750)
-        f.write(cave_code)
-    print(f" -> Successfully installed dynamic denoise hook into {file_path}")
+def stop_studio_processes():
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Get-Process -Name 'Insta360 Studio*', 'studio-exporter*', 'studio_worker*' -ErrorAction SilentlyContinue | Stop-Process -Force"],
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def apply_byte_patches(data, file_patches, label):
+    for p in file_patches:
+        if p.get("type") != "bytes":
+            continue
+        offset = int(p["file_offset"], 16)
+        orig_bytes = bytes.fromhex(p["original_hex"])
+        patch_bytes = bytes.fromhex(p["patched_hex"])
+        curr = bytes(data[offset:offset + len(patch_bytes)])
+        if curr == patch_bytes:
+            print(f"  [=] {label}: {p['name']} already patched")
+        elif curr == orig_bytes:
+            data[offset:offset + len(patch_bytes)] = patch_bytes
+            print(f"  [+] {label}: {p['name']} @ {p['file_offset']}")
+        else:
+            raise RuntimeError(
+                f"{label} byte mismatch at {p['file_offset']} ({p['name']}): "
+                f"expected {orig_bytes.hex()[:16]}..., got {curr.hex()[:16]}..."
+            )
+
 
 def main():
-    # 1. Patch local modded EXE and DLL
-    patch_exe(EXE_MOD)
-    patch_worker_dll(DLL_MOD)
+    stop_studio_processes()
+    with open(PATCHES_FILE, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
 
-    # 2. Patch installed target EXE and DLL
-    patch_exe(EXE_TARGET)
-    patch_worker_dll(DLL_TARGET)
+    exe_patches = [p for p in manifest["patches"] if p["target"] == "Insta360 Studio.exe"]
+    dll_patches = [p for p in manifest["patches"] if p["target"] == "studio_worker.dll"]
 
-    print("\nAll binaries successfully updated with Export Dialog Denoise Toggle!")
+    print("[*] Building 6.0.8 modded EXE from stock...")
+    with open(EXE_STOCK, "rb") as f:
+        exe_data = bytearray(f.read())
+    apply_byte_patches(exe_data, exe_patches, "EXE")
+    apply_qml_patches_to_exe(exe_data)
+    with open(EXE_MOD, "wb") as f:
+        f.write(exe_data)
+    print(f"  [OK] Saved {EXE_MOD}")
+
+    print("\n[*] Building 6.0.8 modded DLL from stock...")
+    with open(DLL_STOCK, "rb") as f:
+        dll_data = bytearray(f.read())
+    apply_byte_patches(dll_data, dll_patches, "DLL")
+    with open(DLL_MOD, "wb") as f:
+        f.write(dll_data)
+    print(f"  [OK] Saved {DLL_MOD}")
+
+    print("\n[*] Deploying to C:\\Program Files\\Insta360 Studio\\ and C:\\Users\\Public\\L.qml...")
+    shutil.copyfile(EXE_MOD, EXE_TARGET)
+    shutil.copyfile(DLL_MOD, DLL_TARGET)
+    shutil.copyfile(os.path.join(MOD_DIR, "L.qml"), r"C:\Users\Public\L.qml")
+    print("[OK] All 6.0.8 patches built and deployed!")
+
 
 if __name__ == "__main__":
     main()
