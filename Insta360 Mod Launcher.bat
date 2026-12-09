@@ -3,7 +3,8 @@ setlocal enabledelayedexpansion
 title Insta360 Studio Mod Launcher
 cd /d "%~dp0"
 
-set "INSTALL=C:\Program Files\Insta360 Studio"
+set "INSTALL=%LOCALAPPDATA%\Insta360\Apps\Insta360 Studio\current"
+if not exist "%INSTALL%\Insta360 Studio.exe" set "INSTALL=C:\Program Files\Insta360 Studio"
 set "EXE=%INSTALL%\Insta360 Studio.exe"
 set "DLL=%INSTALL%\studio_worker.dll"
 set "LUTDIR=%INSTALL%\data\i_log"

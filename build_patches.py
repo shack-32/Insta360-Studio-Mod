@@ -5,7 +5,9 @@ import re
 import capstone
 
 MOD_DIR = os.path.dirname(os.path.abspath(__file__))
-INSTALL_DIR = r"C:\Program Files\Insta360 Studio"
+_LOCAL_INSTALL = os.path.expandvars(r"%LOCALAPPDATA%\Insta360\Apps\Insta360 Studio\current")
+_PF_INSTALL = r"C:\Program Files\Insta360 Studio"
+INSTALL_DIR = _LOCAL_INSTALL if os.path.exists(os.path.join(_LOCAL_INSTALL, "Insta360 Studio.exe")) else _PF_INSTALL
 
 EXE_TARGET = os.path.join(INSTALL_DIR, "Insta360 Studio.exe")
 EXE_MOD = os.path.join(MOD_DIR, "Insta360 Studio_lutmod.exe")
@@ -16,13 +18,13 @@ DLL_MOD = os.path.join(MOD_DIR, "studio_worker_nodenoise.dll")
 DLL_STOCK = os.path.join(MOD_DIR, "studio_worker_stock.dll")
 
 # ---------------------------------------------------------
-# 6.0.8 QML Resource Offsets (zlib stream offsets)
+# 6.1.1 QML Resource Offsets (zlib stream offsets)
 # ---------------------------------------------------------
-QML_SINGLE_PROJECT_EXPORT_ZLIB = 0x6C9B051
-QML_BATCH_EXPORT_ZLIB = 0x6CA4EC4
-QML_LUT_VIEW_LEN_OFF = 0x6CB3352  # uncompressed (536 bytes)
-QML_IMAGE_PROCESS_ZLIB = 0x6CB37CA
-QML_COLOR_ADJUST_ZLIB = 0x6CB4BAF
+QML_SINGLE_PROJECT_EXPORT_ZLIB = 0x97B7964
+QML_BATCH_EXPORT_ZLIB = 0x97C1878
+QML_LUT_VIEW_LEN_OFF = 0x97D089C  # uncompressed (536 bytes)
+QML_IMAGE_PROCESS_ZLIB = 0x97D0D14
+QML_COLOR_ADJUST_ZLIB = 0x97D20F6
 
 LUT_VIEW_PATCHED = (
     'import QtQuick\n'

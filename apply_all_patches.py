@@ -4,7 +4,9 @@ import shutil
 import subprocess
 
 MOD_DIR = os.path.dirname(os.path.abspath(__file__))
-INSTALL_DIR = r"C:\Program Files\Insta360 Studio"
+_LOCAL_INSTALL = os.path.expandvars(r"%LOCALAPPDATA%\Insta360\Apps\Insta360 Studio\current")
+_PF_INSTALL = r"C:\Program Files\Insta360 Studio"
+INSTALL_DIR = _LOCAL_INSTALL if os.path.exists(os.path.join(_LOCAL_INSTALL, "Insta360 Studio.exe")) else _PF_INSTALL
 PATCHES_FILE = os.path.join(MOD_DIR, "patches.json")
 
 EXE_TARGET = os.path.join(INSTALL_DIR, "Insta360 Studio.exe")

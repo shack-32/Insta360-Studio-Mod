@@ -20,7 +20,9 @@ except Exception:  # pragma: no cover - optional preview support
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 CUSTOM_LUTS_DIR = os.path.join(SCRIPT_DIR, "Custom_LUTs")
-STUDIO_ILOG_DIR = r"C:\Program Files\Insta360 Studio\data\i_log"
+_LOCAL_ILOG = os.path.expandvars(r"%LOCALAPPDATA%\Insta360\Apps\Insta360 Studio\current\data\i_log")
+_PF_ILOG = r"C:\Program Files\Insta360 Studio\data\i_log"
+STUDIO_ILOG_DIR = _LOCAL_ILOG if os.path.isdir(_LOCAL_ILOG) else _PF_ILOG
 LOG_FILE = os.path.join(SCRIPT_DIR, "lut_service.log")
 PORT = 8999
 
