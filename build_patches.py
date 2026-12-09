@@ -21,11 +21,25 @@ DLL_STOCK = os.path.join(MOD_DIR, "studio_worker_stock.dll")
 # 6.1.1 QML Resource Offsets (zlib stream offsets)
 # ---------------------------------------------------------
 QML_STAB_SETTING_ZLIB = 0x97CB489
+QML_SELECTION_GROUP_ZLIB = 0x97EF2C7
+QML_MOTION_BLUR_ZLIB = 0x97CF091
+QML_UNDERWATER_ZLIB = 0x97D19C5
 QML_SINGLE_PROJECT_EXPORT_ZLIB = 0x97B7964
 QML_BATCH_EXPORT_ZLIB = 0x97C1878
 QML_LUT_VIEW_LEN_OFF = 0x97D089C  # uncompressed (536 bytes)
 QML_IMAGE_PROCESS_ZLIB = 0x97D0D14
 QML_COLOR_ADJUST_ZLIB = 0x97D20F6
+
+UNCOMPRESSED_VISIBILITY_QMLS = [
+    ("PureShotView.qml", 0x97CF61E, b"visible: viewModel.supportPureShot", b"visible: true"),
+    ("LocalToneMappingView.qml", 0x97CF822, b"visible: viewModel.supportLocalToneMapping", b"visible: true"),
+    ("BeautyModeView.qml", 0x97D0AB8, b"visible: viewModel.supportBeautyMode", b"visible: true"),
+    ("ColorPlusView.qml", 0x97D0FC9, b"visible: viewModel.supportColorPlus", b"visible: true"),
+    ("ColorAdjustView.qml", 0x97D183D, b"visible: MediaProcessViewModel.supportColorAdjust", b"visible: true"),
+    ("HorizontalCorrectView.qml", 0x97D23F8, b"visible: viewModel.supportHorizontalCorrect", b"visible: true"),
+    ("PropellerGuardView.qml", 0x97D2CA5, b"visible: root.viewModel.supportPropellerGuard", b"visible: true"),
+    ("OptimizedOffsetView.qml", 0x97D32C8, b"visible: viewModel.supportOptimizedOffset", b"visible: true"),
+]
 
 LUT_VIEW_PATCHED = (
     'import QtQuick\n'
@@ -234,6 +248,31 @@ def apply_qml_patches_to_exe(data):
         "StabSettingView.qml",
         strip_comments=False,
     )
+    _patch_zlib_qml(
+        data,
+        QML_SELECTION_GROUP_ZLIB,
+        lambda s: s.replace(
+            "visible: model.visible !== undefined ? model.visible : true", "visible: true"
+        ).replace(
+            "enabled: model.enabled !== undefined ? model.enabled : true", "enabled: true"
+        ),
+        "SelectionGroupView.qml",
+        strip_comments=False,
+    )
+    _patch_zlib_qml(
+        data,
+        QML_MOTION_BLUR_ZLIB,
+        lambda s: s.replace("visible: viewModel.supportMotionBlur", "visible: true"),
+        "MotionBlurSettingView.qml",
+        strip_comments=False,
+    )
+    _patch_zlib_qml(
+        data,
+        QML_UNDERWATER_ZLIB,
+        lambda s: s.replace("visible: viewModel.supportUnderWaterCorrect", "visible: true"),
+        "UnderwaterColorRendition.qml",
+        strip_comments=False,
+    )
     _patch_zlib_qml(data, QML_SINGLE_PROJECT_EXPORT_ZLIB, _patch_single_and_project_export, "SingleVideo & Project Export")
     _patch_zlib_qml(data, QML_BATCH_EXPORT_ZLIB, _patch_batch_export, "Batch Export (ExportSettingCommon)")
     _patch_zlib_qml(
@@ -264,6 +303,18 @@ def apply_qml_patches_to_exe(data):
     padded_lut = LUT_VIEW_PATCHED + b" " * (slot_len - len(LUT_VIEW_PATCHED))
     data[QML_LUT_VIEW_LEN_OFF + 4:QML_LUT_VIEW_LEN_OFF + 4 + slot_len] = padded_lut
     print(f"  [+] QML LutView.qml: {len(LUT_VIEW_PATCHED)}/{slot_len} bytes")
+
+    # Uncompressed Imaging & Stitching visibility unlocks
+    for qml_name, len_off, old_b, new_b in UNCOMPRESSED_VISIBILITY_QMLS:
+        q_len = struct.unpack_from(">I", data, len_off)[0]
+        raw = bytes(data[len_off + 4:len_off + 4 + q_len])
+        if old_b not in raw:
+            print(f"  [=] QML {qml_name}: already patched or pattern missing")
+            continue
+        mod = raw.replace(old_b, new_b)
+        padded = mod + b" " * (q_len - len(mod))
+        data[len_off + 4:len_off + 4 + q_len] = padded
+        print(f"  [+] QML {qml_name}: unlocked ({q_len} bytes)")
 
 
 def get_worker_patch():
