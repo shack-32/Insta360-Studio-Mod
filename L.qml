@@ -13,7 +13,6 @@ Item {
     property var lutLabels: []
     property int activeIndex: 0
     property bool isSwitching: false
-    property bool bgScanDisabled: false
     property real previewVersion: 0
 
     function getVm() {
@@ -142,32 +141,8 @@ Item {
         }
     }
 
-    function refreshNoThumbState() {
-        var xhr = new XMLHttpRequest()
-        xhr.open("GET", "http://127.0.0.1:8999/nothumb", true)
-        xhr.onreadystatechange = function() {
-            if (xhr.readyState === 4 && xhr.status === 200) {
-                try {
-                    var data = JSON.parse(xhr.responseText)
-                    if (data.disabled !== undefined) {
-                        root.bgScanDisabled = !!data.disabled
-                    }
-                } catch(e) {}
-            }
-        }
-        xhr.send()
-    }
-
-    function setNoThumbState(disabled) {
-        root.bgScanDisabled = disabled
-        var xhr = new XMLHttpRequest()
-        xhr.open("GET", "http://127.0.0.1:8999/nothumb?disabled=" + (disabled ? "1" : "0"), true)
-        xhr.send()
-    }
-
     Component.onCompleted: {
         refreshLutList()
-        refreshNoThumbState()
     }
 
     ColumnLayout {
@@ -375,31 +350,6 @@ Item {
 
                 onActivated: function(index) {
                     root.applyLut(index)
-                }
-            }
-        }
-
-        // Toggle to disable background timeline thumbnail & waveform scanning
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 24
-            spacing: 8
-
-            Text {
-                Layout.fillWidth: true
-                text: "Disable Thumbnails & Waveforms"
-                color: "#8e8e93"
-                font.pixelSize: 11
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-            }
-
-            CheckBox {
-                id: noThumbCheck
-                checked: root.bgScanDisabled
-                padding: 0
-                onToggled: {
-                    root.setNoThumbState(checked)
                 }
             }
         }

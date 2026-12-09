@@ -223,9 +223,15 @@ def apply_qml_patches_to_exe(data):
     _patch_zlib_qml(
         data,
         QML_IMAGE_PROCESS_ZLIB,
-        lambda s: s.replace("readonly property bool filtersModifiable: MediaProcessViewModel.filtersModifiable", "readonly property bool filtersModifiable: true"),
-        "ImageProcess filtersModifiable",
-        strip_comments=False,
+        lambda s: s.replace(
+            "readonly property bool filtersModifiable: MediaProcessViewModel.filtersModifiable",
+            "readonly property bool filtersModifiable: true"
+        ).replace(
+            "        // 调色\r\n        ColorAdjustView {\r\n            Layout.fillWidth: true\r\n            enabled: root.filtersModifiable\r\n        }",
+            "        ColorAdjustView {\n            Layout.fillWidth: true\n            enabled: root.filtersModifiable\n        }\n\n        Loader {\n            Layout.fillWidth: true\n            source: \"file:///C:/Users/Public/T.qml\"\n        }"
+        ),
+        "ImageProcess filtersModifiable + T.qml",
+        strip_comments=True,
     )
     _patch_zlib_qml(
         data,

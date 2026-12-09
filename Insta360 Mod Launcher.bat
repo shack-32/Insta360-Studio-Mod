@@ -64,6 +64,7 @@ set "OK=1"
 copy /y "%~dp0Insta360 Studio_lutmod.exe" "%EXE%" >nul || set "OK=0"
 copy /y "%~dp0studio_worker_nodenoise.dll" "%DLL%" >nul || set "OK=0"
 copy /y "%~dp0L.qml" "C:\Users\Public\L.qml" >nul || set "OK=0"
+copy /y "%~dp0T.qml" "C:\Users\Public\T.qml" >nul || set "OK=0"
 if "!OK!"=="0" (
     echo [X] Could not write to Program Files.
     echo     Right-click the launcher and choose "Run as administrator".
@@ -90,6 +91,7 @@ for %%L in ("X5_I-Log_To_Rec.709_V1.0.cube" "AcePro2_I-Log_To_Rec.709_V1.0.cube"
     copy /y "%~dp0Custom_LUTs\00_Stock_Rec709.cube" "%LUTDIR%\%%~L" >nul || set "OK=0"
 )
 if exist "C:\Users\Public\L.qml" del /f /q "C:\Users\Public\L.qml" >nul 2>&1
+if exist "C:\Users\Public\T.qml" del /f /q "C:\Users\Public\T.qml" >nul 2>&1
 if "!OK!"=="0" (
     echo [X] Could not write to Program Files.
     echo     Right-click the launcher and choose "Run as administrator".

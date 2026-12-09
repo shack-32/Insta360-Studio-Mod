@@ -79,6 +79,7 @@ def main():
     shutil.copyfile(EXE_MOD, EXE_TARGET)
     shutil.copyfile(DLL_MOD, DLL_TARGET)
     shutil.copyfile(os.path.join(MOD_DIR, "L.qml"), r"C:\Users\Public\L.qml")
+    shutil.copyfile(os.path.join(MOD_DIR, "T.qml"), r"C:\Users\Public\T.qml")
     print("[OK] All 6.0.8 patches built and deployed!")
 
 
