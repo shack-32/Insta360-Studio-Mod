@@ -20,6 +20,7 @@ DLL_STOCK = os.path.join(MOD_DIR, "studio_worker_stock.dll")
 # ---------------------------------------------------------
 # 6.1.1 QML Resource Offsets (zlib stream offsets)
 # ---------------------------------------------------------
+QML_STAB_SETTING_ZLIB = 0x97CB489
 QML_SINGLE_PROJECT_EXPORT_ZLIB = 0x97B7964
 QML_BATCH_EXPORT_ZLIB = 0x97C1878
 QML_LUT_VIEW_LEN_OFF = 0x97D089C  # uncompressed (536 bytes)
@@ -218,6 +219,21 @@ def _patch_batch_export(text):
 
 
 def apply_qml_patches_to_exe(data):
+    _patch_zlib_qml(
+        data,
+        QML_STAB_SETTING_ZLIB,
+        lambda s: s.replace(
+            "visible: viewModel.supportDirectionalLock", "visible: true"
+        ).replace(
+            "visible: viewModel.supportPanoFpv", "visible: true"
+        ).replace(
+            "visible: viewModel.supportFpv", "visible: true"
+        ).replace(
+            "visible: viewModel.supportImmersionStab", "visible: true"
+        ),
+        "StabSettingView.qml",
+        strip_comments=False,
+    )
     _patch_zlib_qml(data, QML_SINGLE_PROJECT_EXPORT_ZLIB, _patch_single_and_project_export, "SingleVideo & Project Export")
     _patch_zlib_qml(data, QML_BATCH_EXPORT_ZLIB, _patch_batch_export, "Batch Export (ExportSettingCommon)")
     _patch_zlib_qml(

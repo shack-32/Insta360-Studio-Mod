@@ -150,6 +150,39 @@
     },
     {
       "target": "Insta360 Studio.exe",
+      "type": "bytes",
+      "name": "Support High Stabilization Level",
+      "description": "Forces supportHighStabLevel (0x14425C6E0) to return true (1) so Standard/High stabilization levels are exposed for FreeFrame and all clips.",
+      "file_offset": "0x425BCE0",
+      "virtual_address": "0x14425C6E0",
+      "original_hex": "40534883EC20",
+      "patched_hex": "B001C3909090",
+      "instructions_original": "push rbx; sub rsp, 0x20",
+      "instructions_patched": "mov al, 1; ret; nop; nop; nop"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "bytes",
+      "name": "Support Boost Stabilization Level",
+      "description": "Forces supportBoostStabLevel (0x14425C760) to return true (1) so all stabilization levels are exposed in StabSettingViewModel and BatchEditViewModel.",
+      "file_offset": "0x425BD60",
+      "virtual_address": "0x14425C760",
+      "original_hex": "40534883EC20",
+      "patched_hex": "B001C3909090",
+      "instructions_original": "push rbx; sub rsp, 0x20",
+      "instructions_patched": "mov al, 1; ret; nop; nop; nop"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "qml",
+      "name": "Expose All Stabilization Options (StabSettingView.qml)",
+      "description": "Forces Lock Direction, Tilt Recovery (PanoFpv), FPV Stabilization, and Jitter Restoration (ImmersionStab) visible in StabSettingView.qml for both clips and projects.",
+      "file_offset": "0x97CB489",
+      "instructions_original": "visible: viewModel.supportDirectionalLock / supportPanoFpv / supportFpv / supportImmersionStab",
+      "instructions_patched": "visible: true for all stabilization sub-options"
+    },
+    {
+      "target": "Insta360 Studio.exe",
       "type": "qml",
       "name": "In-App Native LUT Selector Dropdown",
       "description": "Embeds a native ColumnLayout + Loader inside InsDrawer, enabling the expand arrow and rendering preset cards + the look dropdown from Public/L.qml.",
