@@ -23,7 +23,7 @@ from build_patches import apply_qml_patches_to_exe
 def stop_studio_processes():
     try:
         subprocess.run(
-            ["powershell", "-NoProfile", "-Command", "Get-Process -Name 'Insta360 Studio*', 'studio-exporter*', 'studio_worker*' -ErrorAction SilentlyContinue | Stop-Process -Force"],
+            ["powershell", "-NoProfile", "-Command", "Get-Process -Name 'Insta360 Studio*', 'studio-exporter*', 'studio-thumbnail*', 'studio_worker*' -ErrorAction SilentlyContinue | Stop-Process -Force"],
             check=False,
         )
     except Exception:

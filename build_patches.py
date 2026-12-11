@@ -18,27 +18,27 @@ DLL_MOD = os.path.join(MOD_DIR, "studio_worker_nodenoise.dll")
 DLL_STOCK = os.path.join(MOD_DIR, "studio_worker_stock.dll")
 
 # ---------------------------------------------------------
-# 6.1.1 QML Resource Offsets (zlib stream offsets)
+# 6.1.2 QML Resource Offsets (zlib stream offsets)
 # ---------------------------------------------------------
-QML_STAB_SETTING_ZLIB = 0x97CB489
-QML_SELECTION_GROUP_ZLIB = 0x97EF2C7
-QML_MOTION_BLUR_ZLIB = 0x97CF091
-QML_UNDERWATER_ZLIB = 0x97D19C5
-QML_SINGLE_PROJECT_EXPORT_ZLIB = 0x97B7964
-QML_BATCH_EXPORT_ZLIB = 0x97C1878
-QML_LUT_VIEW_LEN_OFF = 0x97D089C  # uncompressed (536 bytes)
-QML_IMAGE_PROCESS_ZLIB = 0x97D0D14
-QML_COLOR_ADJUST_ZLIB = 0x97D20F6
+QML_STAB_SETTING_ZLIB = 0x97CB2E9
+QML_SELECTION_GROUP_ZLIB = 0x97EF127
+QML_MOTION_BLUR_ZLIB = 0x97CEEF1
+QML_UNDERWATER_ZLIB = 0x97D1825
+QML_SINGLE_PROJECT_EXPORT_ZLIB = 0x97B77C4
+QML_BATCH_EXPORT_ZLIB = 0x97C16D8
+QML_LUT_VIEW_LEN_OFF = 0x97D06FC  # uncompressed (536 bytes)
+QML_IMAGE_PROCESS_ZLIB = 0x97D0B74
+QML_COLOR_ADJUST_ZLIB = 0x97D1F56
 
 UNCOMPRESSED_VISIBILITY_QMLS = [
-    ("PureShotView.qml", 0x97CF61E, b"visible: viewModel.supportPureShot", b"visible: true"),
-    ("LocalToneMappingView.qml", 0x97CF822, b"visible: viewModel.supportLocalToneMapping", b"visible: true"),
-    ("BeautyModeView.qml", 0x97D0AB8, b"visible: viewModel.supportBeautyMode", b"visible: true"),
-    ("ColorPlusView.qml", 0x97D0FC9, b"visible: viewModel.supportColorPlus", b"visible: true"),
-    ("ColorAdjustView.qml", 0x97D183D, b"visible: MediaProcessViewModel.supportColorAdjust", b"visible: true"),
-    ("HorizontalCorrectView.qml", 0x97D23F8, b"visible: viewModel.supportHorizontalCorrect", b"visible: true"),
-    ("PropellerGuardView.qml", 0x97D2CA5, b"visible: root.viewModel.supportPropellerGuard", b"visible: true"),
-    ("OptimizedOffsetView.qml", 0x97D32C8, b"visible: viewModel.supportOptimizedOffset", b"visible: true"),
+    ("PureShotView.qml", 0x97CF47E, b"visible: viewModel.supportPureShot", b"visible: true"),
+    ("LocalToneMappingView.qml", 0x97CF682, b"visible: viewModel.supportLocalToneMapping", b"visible: true"),
+    ("BeautyModeView.qml", 0x97D0918, b"visible: viewModel.supportBeautyMode", b"visible: true"),
+    ("ColorPlusView.qml", 0x97D0E29, b"visible: viewModel.supportColorPlus", b"visible: true"),
+    ("ColorAdjustView.qml", 0x97D169D, b"visible: MediaProcessViewModel.supportColorAdjust", b"visible: true"),
+    ("HorizontalCorrectView.qml", 0x97D2258, b"visible: viewModel.supportHorizontalCorrect", b"visible: true"),
+    ("PropellerGuardView.qml", 0x97D2B05, b"visible: root.viewModel.supportPropellerGuard", b"visible: true"),
+    ("OptimizedOffsetView.qml", 0x97D3128, b"visible: viewModel.supportOptimizedOffset", b"visible: true"),
 ]
 
 LUT_VIEW_PATCHED = (
