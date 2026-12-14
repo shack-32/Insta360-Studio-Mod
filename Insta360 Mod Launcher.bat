@@ -17,19 +17,21 @@ echo ==========================================================
 echo.
 echo     [1] Launch App
 echo     [2] Start Server
-echo     [3] Apply Tweaks
-echo     [4] Restore to Stock
+echo     [3] Stop Server
+echo     [4] Apply Tweaks
+echo     [5] Restore to Stock
 echo.
 echo     [0] Exit
 echo.
 set "opt="
-set /p "opt=Select an option [0-4]: "
+set /p "opt=Select an option [0-5]: "
 if "%opt%"=="" set "opt=1"
 
 if "%opt%"=="1" goto LAUNCH
 if "%opt%"=="2" goto SERVER
-if "%opt%"=="3" goto TWEAKS
-if "%opt%"=="4" goto STOCK
+if "%opt%"=="3" goto STOP_SERVER
+if "%opt%"=="4" goto TWEAKS
+if "%opt%"=="5" goto STOCK
 if "%opt%"=="0" exit /b
 goto MENU
 
@@ -51,6 +53,18 @@ if !errorlevel! equ 0 (
     start "" pythonw.exe "%~dp0lut_service.py"
     ping -n 2 127.0.0.1 >nul
     echo [OK] LUT server started on port 8999.
+)
+pause
+goto MENU
+
+:STOP_SERVER
+echo.
+echo [*] Stopping LUT server...
+powershell -NoProfile -Command "$procs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*lut_service.py*' }; if ($procs) { $procs | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; exit 0 } else { exit 1 }" >nul 2>&1
+if !errorlevel! equ 0 (
+    echo [OK] LUT server stopped.
+) else (
+    echo [i] LUT server is not running.
 )
 pause
 goto MENU
