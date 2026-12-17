@@ -4,7 +4,7 @@ import QtQuick.Controls
 
 Rectangle {
     id: root
-    implicitHeight: 40
+    implicitHeight: 74
     color: "#1e1f22"
     radius: 8
 
@@ -35,28 +35,42 @@ Rectangle {
 
     Component.onCompleted: refreshState()
 
-    RowLayout {
+    ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: 12
         anchors.rightMargin: 12
-        spacing: 8
+        anchors.topMargin: 6
+        anchors.bottomMargin: 6
+        spacing: 6
 
-        Text {
+        RowLayout {
             Layout.fillWidth: true
-            text: "Disable Thumbnails & Waveforms"
-            color: "#e0e0e0"
-            font.pixelSize: 12
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
+            spacing: 8
+
+            Text {
+                Layout.fillWidth: true
+                text: "Disable Thumbnails & Waveforms"
+                color: "#e0e0e0"
+                font.pixelSize: 12
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+            }
+
+            CheckBox {
+                id: noThumbCheck
+                checked: root.bgScanDisabled
+                padding: 0
+                onToggled: {
+                    root.setState(checked)
+                }
+            }
         }
 
-        CheckBox {
-            id: noThumbCheck
-            checked: root.bgScanDisabled
-            padding: 0
-            onToggled: {
-                root.setState(checked)
-            }
+        Button {
+            Layout.fillWidth: true
+            implicitHeight: 26
+            text: "Open Export Debug Window"
+            onClicked: Qt.openUrlExternally("http://127.0.0.1:8999/debug")
         }
     }
 }

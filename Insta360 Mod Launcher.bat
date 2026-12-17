@@ -20,11 +20,12 @@ echo     [2] Start Server
 echo     [3] Stop Server
 echo     [4] Apply Tweaks
 echo     [5] Restore to Stock
+echo     [6] Export Debug Window
 echo.
 echo     [0] Exit
 echo.
 set "opt="
-set /p "opt=Select an option [0-5]: "
+set /p "opt=Select an option [0-6]: "
 if "%opt%"=="" set "opt=1"
 
 if "%opt%"=="1" goto LAUNCH
@@ -32,6 +33,7 @@ if "%opt%"=="2" goto SERVER
 if "%opt%"=="3" goto STOP_SERVER
 if "%opt%"=="4" goto TWEAKS
 if "%opt%"=="5" goto STOCK
+if "%opt%"=="6" goto DEBUG_WIN
 if "%opt%"=="0" exit /b
 goto MENU
 
@@ -67,6 +69,12 @@ if !errorlevel! equ 0 (
     echo [i] LUT server is not running.
 )
 pause
+goto MENU
+
+:DEBUG_WIN
+echo.
+echo [*] Opening Export Debug Window (http://127.0.0.1:8999/debug)...
+start "" "http://127.0.0.1:8999/debug"
 goto MENU
 
 :TWEAKS
