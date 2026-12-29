@@ -422,11 +422,22 @@ def get_debug_runtime():
 #   cards show a real image instead of an abstract colour swatch.
 # ---------------------------------------------------------------------------
 def _find_studio_window_rect():
-    """Return (left, top, right, bottom) of the largest visible Insta360 Studio window."""
+    """Return physical (left, top, right, bottom) of the largest visible Insta360 Studio window."""
     import ctypes
     from ctypes import wintypes
 
     user32 = ctypes.windll.user32
+    try:
+        # Ensure GetWindowRect matches ImageGrab's physical pixel coordinates under DPI scaling.
+        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            try:
+                user32.SetProcessDPIAware()
+            except Exception:
+                pass
     best_rect = None
     best_area = 0
 
@@ -459,26 +470,38 @@ def _find_studio_window_rect():
 
 
 def _trim_dark_bars(img):
-    """Trim uniform near-black letterbox/pillarbox margins around the captured frame."""
+    """Trim only uniform near-black UI/letterbox margins around the full video frame."""
     if np is None:
         return img
     arr = np.asarray(img)
     if arr.ndim != 3:
         return img
     luma = arr[:, :, :3].mean(axis=2)
-    row_mask = luma.mean(axis=1) > 12.0
-    col_mask = luma.mean(axis=0) > 12.0
-    if not row_mask.any() or not col_mask.any():
-        return img
-    r0, r1 = int(np.argmax(row_mask)), int(len(row_mask) - np.argmax(row_mask[::-1]))
-    c0, c1 = int(np.argmax(col_mask)), int(len(col_mask) - np.argmax(col_mask[::-1]))
-    if (r1 - r0) < img.height * 0.35 or (c1 - c0) < img.width * 0.35:
+    h, w = luma.shape
+    col_mean = luma.mean(axis=0)
+    # Only drop truly dark outer margins (media-bin background / letterbox bars), never darker parts of the frame.
+    col_active = col_mean > 18.0
+    if col_active.any():
+        c0 = int(np.argmax(col_active))
+        c1 = int(w - np.argmax(col_active[::-1]))
+    else:
+        c0, c1 = 0, w
+
+    row_mean = luma[:, c0:c1].mean(axis=1)
+    row_active = row_mean > 18.0
+    if row_active.any():
+        r0 = int(np.argmax(row_active))
+        r1 = int(h - np.argmax(row_active[::-1]))
+    else:
+        r0, r1 = 0, h
+
+    if (c1 - c0) < w * 0.30 or (r1 - r0) < h * 0.30:
         return img
     return img.crop((c0, r0, c1, r1))
 
 
 def capture_studio_preview_frame():
-    """Capture the center preview viewport of Insta360 Studio as custom_lut_thumbnail.jpg."""
+    """Capture the full center preview viewport of Insta360 Studio and downscale cleanly."""
     try:
         from PIL import ImageGrab
     except Exception as exc:
@@ -489,22 +512,21 @@ def capture_studio_preview_frame():
     left, top, right, bottom = rect
     w = right - left
     h = bottom - top
-    # Crop to the center player area (skip left panel, top bar, right inspector, bottom timeline).
+    # Wide crop covering the full player pane (clears left media bin, top bar, right inspector, bottom timeline).
     crop_box = (
-        left + int(w * 0.16),
-        top + int(h * 0.10),
-        right - int(w * 0.24),
-        bottom - int(h * 0.30),
+        left + int(w * 0.23),
+        top + int(h * 0.08),
+        right - int(w * 0.23),
+        bottom - int(h * 0.26),
     )
     if crop_box[2] - crop_box[0] < 120 or crop_box[3] - crop_box[1] < 80:
         crop_box = rect
     try:
         img = ImageGrab.grab(bbox=crop_box, all_screens=True).convert("RGB")
         img = _trim_dark_bars(img)
-        if img.width > 640:
-            nh = max(1, int(round(img.height * (640.0 / img.width))))
-            img = img.resize((640, nh), Image.LANCZOS)
-        img.save(CUSTOM_THUMBNAIL_FILE, format="JPEG", quality=92)
+        # Preserve full aspect ratio while downscaling to low-res for fast LUT preview rendering.
+        img.thumbnail((320, 240), Image.LANCZOS)
+        img.save(CUSTOM_THUMBNAIL_FILE, format="JPEG", quality=88)
         with _preview_lock:
             _preview_cache.clear()
         log(f"Captured custom LUT thumbnail ({img.width}x{img.height}) -> {CUSTOM_THUMBNAIL_FILE}")

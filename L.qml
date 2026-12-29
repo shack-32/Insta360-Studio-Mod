@@ -475,7 +475,7 @@ Item {
                                     source: "http://127.0.0.1:8999/preview?index=" + index + "&v=" + root.previewVersion
                                     asynchronous: true
                                     cache: true
-                                    fillMode: Image.PreserveAspectCrop
+                                    fillMode: Image.PreserveAspectFit
                                     visible: status === Image.Ready
                                 }
 
