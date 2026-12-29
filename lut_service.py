@@ -28,6 +28,8 @@ STUDIO_ILOG_DIR = _LOCAL_ILOG if os.path.isdir(_LOCAL_ILOG) else _PF_ILOG
 LOG_FILE = os.path.join(SCRIPT_DIR, "lut_service.log")
 ACTIVE_LUT_MARKER = os.path.join(SCRIPT_DIR, "active_lut.txt")
 ACTIVE_INTENSITY_MARKER = os.path.join(SCRIPT_DIR, "active_lut_intensity.txt")
+ACTIVE_COLUMNS_MARKER = os.path.join(SCRIPT_DIR, "active_lut_columns.txt")
+CUSTOM_THUMBNAIL_FILE = os.path.join(SCRIPT_DIR, "custom_lut_thumbnail.jpg")
 PORT = int(os.environ.get("LUT_SERVICE_PORT", "8999"))
 
 from export_debug import (
@@ -94,6 +96,25 @@ def _write_active_intensity(intensity):
         return clamped
     except Exception:
         return 100
+
+def get_active_columns():
+    try:
+        with open(ACTIVE_COLUMNS_MARKER, "r", encoding="utf-8") as fh:
+            val = int(fh.read().strip())
+            return val if val in (1, 2, 3, 4) else 4
+    except Exception:
+        return 4
+
+def _write_active_columns(cols):
+    try:
+        val = int(cols)
+        if val not in (1, 2, 3, 4):
+            val = 4
+        with open(ACTIVE_COLUMNS_MARKER, "w", encoding="utf-8") as fh:
+            fh.write(str(val))
+        return val
+    except Exception:
+        return 4
 
 def log(msg):
     try:
@@ -400,8 +421,106 @@ def get_debug_runtime():
 #   Renders each LUT over the most recent Studio clip thumbnail so the look
 #   cards show a real image instead of an abstract colour swatch.
 # ---------------------------------------------------------------------------
+def _find_studio_window_rect():
+    """Return (left, top, right, bottom) of the largest visible Insta360 Studio window."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    best_rect = None
+    best_area = 0
+
+    EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _lparam):
+        nonlocal best_rect, best_area
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value
+        if "Insta360 Studio" not in title:
+            return True
+        rect = wintypes.RECT()
+        if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            w = rect.right - rect.left
+            h = rect.bottom - rect.top
+            area = w * h
+            if w > 400 and h > 300 and area > best_area:
+                best_area = area
+                best_rect = (rect.left, rect.top, rect.right, rect.bottom)
+        return True
+
+    user32.EnumWindows(EnumWindowsProc(cb), 0)
+    return best_rect
+
+
+def _trim_dark_bars(img):
+    """Trim uniform near-black letterbox/pillarbox margins around the captured frame."""
+    if np is None:
+        return img
+    arr = np.asarray(img)
+    if arr.ndim != 3:
+        return img
+    luma = arr[:, :, :3].mean(axis=2)
+    row_mask = luma.mean(axis=1) > 12.0
+    col_mask = luma.mean(axis=0) > 12.0
+    if not row_mask.any() or not col_mask.any():
+        return img
+    r0, r1 = int(np.argmax(row_mask)), int(len(row_mask) - np.argmax(row_mask[::-1]))
+    c0, c1 = int(np.argmax(col_mask)), int(len(col_mask) - np.argmax(col_mask[::-1]))
+    if (r1 - r0) < img.height * 0.35 or (c1 - c0) < img.width * 0.35:
+        return img
+    return img.crop((c0, r0, c1, r1))
+
+
+def capture_studio_preview_frame():
+    """Capture the center preview viewport of Insta360 Studio as custom_lut_thumbnail.jpg."""
+    try:
+        from PIL import ImageGrab
+    except Exception as exc:
+        return False, f"ImageGrab unavailable: {exc}"
+    rect = _find_studio_window_rect()
+    if rect is None:
+        return False, "Insta360 Studio window not found"
+    left, top, right, bottom = rect
+    w = right - left
+    h = bottom - top
+    # Crop to the center player area (skip left panel, top bar, right inspector, bottom timeline).
+    crop_box = (
+        left + int(w * 0.16),
+        top + int(h * 0.10),
+        right - int(w * 0.24),
+        bottom - int(h * 0.30),
+    )
+    if crop_box[2] - crop_box[0] < 120 or crop_box[3] - crop_box[1] < 80:
+        crop_box = rect
+    try:
+        img = ImageGrab.grab(bbox=crop_box, all_screens=True).convert("RGB")
+        img = _trim_dark_bars(img)
+        if img.width > 640:
+            nh = max(1, int(round(img.height * (640.0 / img.width))))
+            img = img.resize((640, nh), Image.LANCZOS)
+        img.save(CUSTOM_THUMBNAIL_FILE, format="JPEG", quality=92)
+        with _preview_lock:
+            _preview_cache.clear()
+        log(f"Captured custom LUT thumbnail ({img.width}x{img.height}) -> {CUSTOM_THUMBNAIL_FILE}")
+        return True, CUSTOM_THUMBNAIL_FILE
+    except Exception as exc:
+        log(f"Failed to capture preview frame: {exc}")
+        return False, str(exc)
+
+
 def find_current_thumbnail():
-    """Return (path, mtime) of the most recently written Studio thumbnail."""
+    """Return (path, mtime) of the user-captured frame, or the newest Studio thumbnail."""
+    if os.path.exists(CUSTOM_THUMBNAIL_FILE):
+        try:
+            return CUSTOM_THUMBNAIL_FILE, os.path.getmtime(CUSTOM_THUMBNAIL_FILE)
+        except OSError:
+            pass
     if not os.path.isdir(FOOTAGE_PROJECT_DIR):
         return None, 0.0
     patterns = [
@@ -590,9 +709,11 @@ class LutRequestHandler(BaseHTTPRequestHandler):
                 "labels": labels,
                 "active_index": active_idx,
                 "intensity": get_active_intensity(),
+                "columns": get_active_columns(),
                 "count": len(files),
                 "thumb_mtime": round(thumb_mtime, 3),
-                "has_thumbnail": thumb_path is not None
+                "has_thumbnail": thumb_path is not None,
+                "has_custom_thumbnail": os.path.exists(CUSTOM_THUMBNAIL_FILE),
             }).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -698,6 +819,41 @@ class LutRequestHandler(BaseHTTPRequestHandler):
                     "status": "ok",
                     "intensity": get_active_intensity(),
                 })
+
+        elif path == "/columns":
+            if "value" in query:
+                val = _write_active_columns(query["value"][0])
+            else:
+                val = get_active_columns()
+            self._send_json({"status": "ok", "columns": val})
+
+        elif path == "/capture_thumbnail":
+            if query.get("reset", [""])[0] in ("1", "true", "yes"):
+                try:
+                    if os.path.exists(CUSTOM_THUMBNAIL_FILE):
+                        os.remove(CUSTOM_THUMBNAIL_FILE)
+                    with _preview_lock:
+                        _preview_cache.clear()
+                except OSError as exc:
+                    self._send_json({"status": "error", "message": str(exc)}, status=500)
+                    return
+                _, thumb_mtime = find_current_thumbnail()
+                self._send_json({
+                    "status": "ok",
+                    "has_custom_thumbnail": False,
+                    "thumb_mtime": round(thumb_mtime, 3),
+                })
+            else:
+                ok, info = capture_studio_preview_frame()
+                if ok:
+                    _, thumb_mtime = find_current_thumbnail()
+                    self._send_json({
+                        "status": "ok",
+                        "has_custom_thumbnail": True,
+                        "thumb_mtime": round(thumb_mtime, 3),
+                    })
+                else:
+                    self._send_json({"status": "error", "message": info}, status=500)
 
         elif path == "/denoise":
             flag_file = r"C:\Users\Public\denoise.flag"
