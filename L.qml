@@ -12,6 +12,7 @@ Item {
     property var lutFiles: []
     property var lutLabels: []
     property int activeIndex: 0
+    property int lutIntensity: 100
     property bool isSwitching: false
     property real previewVersion: 0
 
@@ -75,21 +76,39 @@ Item {
     }
 
     function refreshLutList() {
+        if (root.isSwitching) return
         var xhr = new XMLHttpRequest()
         xhr.open("GET", "http://127.0.0.1:8999/list", true)
         xhr.onreadystatechange = function() {
             if (xhr.readyState === 4 && xhr.status === 200) {
+                if (root.isSwitching) return
                 try {
                     var data = JSON.parse(xhr.responseText)
-                    root.lutFiles = data.files
-                    root.lutLabels = data.labels
-                    root.activeIndex = data.active_index
-                    if (data.thumb_mtime !== undefined) {
+                    var labelsChanged = JSON.stringify(root.lutLabels) !== JSON.stringify(data.labels)
+                    var filesChanged = JSON.stringify(root.lutFiles) !== JSON.stringify(data.files)
+                    if (filesChanged) {
+                        root.lutFiles = data.files
+                    }
+                    if (labelsChanged) {
+                        root.lutLabels = data.labels
+                        lutCombo.model = data.labels
+                    }
+                    if (data.thumb_mtime !== undefined && root.previewVersion !== data.thumb_mtime) {
                         root.previewVersion = data.thumb_mtime
                     }
-                    lutCombo.model = data.labels
                     if (data.active_index >= 0 && data.active_index < data.labels.length) {
-                        lutCombo.currentIndex = data.active_index
+                        if (root.activeIndex !== data.active_index) {
+                            root.activeIndex = data.active_index
+                        }
+                        if (!lutCombo.popup.visible && lutCombo.currentIndex !== data.active_index) {
+                            lutCombo.currentIndex = data.active_index
+                        }
+                    }
+                    if (data.intensity !== undefined && !intensitySlider.pressed && !intensityTimer.running) {
+                        var srvInt = Math.round(data.intensity)
+                        if (root.lutIntensity !== srvInt) {
+                            root.lutIntensity = srvInt
+                        }
                     }
                 } catch(e) {}
             }
@@ -113,12 +132,45 @@ Item {
         if (root.isSwitching) return
         root.isSwitching = true
         root.activeIndex = index
+        autoRefreshTimer.restart()
 
         var xhr = new XMLHttpRequest()
-        xhr.open("GET", "http://127.0.0.1:8999/switch?index=" + index, true)
+        xhr.open("GET", "http://127.0.0.1:8999/switch?index=" + index + "&intensity=" + Math.round(root.lutIntensity), true)
         xhr.onreadystatechange = function() {
             if (xhr.readyState === 4) {
                 root.isSwitching = false
+                autoRefreshTimer.restart()
+                var vm = root.getVm()
+                if (vm) {
+                    vm.modifyLutEnable(false)
+                    reloadTimer.targetVm = vm
+                    reloadTimer.restart()
+                }
+            }
+        }
+        xhr.send()
+    }
+
+    Timer {
+        id: intensityTimer
+        interval: 160
+        repeat: false
+        onTriggered: root.applyIntensity(root.lutIntensity)
+    }
+
+    function applyIntensity(value) {
+        if (root.isSwitching) return
+        var v = Math.max(0, Math.min(100, Math.round(value)))
+        root.isSwitching = true
+        root.lutIntensity = v
+        autoRefreshTimer.restart()
+
+        var xhr = new XMLHttpRequest()
+        xhr.open("GET", "http://127.0.0.1:8999/intensity?value=" + v, true)
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState === 4) {
+                root.isSwitching = false
+                autoRefreshTimer.restart()
                 var vm = root.getVm()
                 if (vm) {
                     vm.modifyLutEnable(false)
@@ -351,6 +403,49 @@ Item {
                 onActivated: function(index) {
                     root.applyLut(index)
                 }
+            }
+        }
+
+        // Global LUT Intensity Slider (0-100%, default 100%)
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 24
+            spacing: 8
+
+            Text {
+                Layout.preferredWidth: 46
+                text: "Strength"
+                color: "#8e8e93"
+                font.pixelSize: 11
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            Slider {
+                id: intensitySlider
+                Layout.fillWidth: true
+                from: 0
+                to: 100
+                stepSize: 1
+                value: root.lutIntensity
+                onMoved: {
+                    root.lutIntensity = Math.round(value)
+                    intensityTimer.restart()
+                }
+                onPressedChanged: {
+                    if (!pressed) {
+                        intensityTimer.stop()
+                        root.applyIntensity(value)
+                    }
+                }
+            }
+
+            Text {
+                Layout.preferredWidth: 34
+                text: Math.round(intensitySlider.value) + "%"
+                color: "#ffcc00"
+                font.pixelSize: 11
+                horizontalAlignment: Text.AlignRight
+                verticalAlignment: Text.AlignVCenter
             }
         }
     }

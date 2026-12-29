@@ -27,6 +27,7 @@ _PF_ILOG = r"C:\Program Files\Insta360 Studio\data\i_log"
 STUDIO_ILOG_DIR = _LOCAL_ILOG if os.path.isdir(_LOCAL_ILOG) else _PF_ILOG
 LOG_FILE = os.path.join(SCRIPT_DIR, "lut_service.log")
 ACTIVE_LUT_MARKER = os.path.join(SCRIPT_DIR, "active_lut.txt")
+ACTIVE_INTENSITY_MARKER = os.path.join(SCRIPT_DIR, "active_lut_intensity.txt")
 PORT = int(os.environ.get("LUT_SERVICE_PORT", "8999"))
 
 from export_debug import (
@@ -77,6 +78,23 @@ def _read_active_marker():
     except Exception:
         return ""
 
+def get_active_intensity():
+    try:
+        with open(ACTIVE_INTENSITY_MARKER, "r", encoding="utf-8") as fh:
+            val = int(round(float(fh.read().strip())))
+            return max(0, min(100, val))
+    except Exception:
+        return 100
+
+def _write_active_intensity(intensity):
+    try:
+        clamped = max(0, min(100, int(round(float(intensity)))))
+        with open(ACTIVE_INTENSITY_MARKER, "w", encoding="utf-8") as fh:
+            fh.write(str(clamped))
+        return clamped
+    except Exception:
+        return 100
+
 def log(msg):
     try:
         with open(LOG_FILE, "a", encoding="utf-8") as f:
@@ -84,11 +102,11 @@ def log(msg):
     except Exception:
         pass
 
-def normalize_cube_content(content_str, fallback_title="Custom Look"):
+def normalize_cube_content(content_str, fallback_title="Custom Look", intensity=100):
     raw_lines = content_str.splitlines()
     title = fallback_title
     size = None
-    data_lines = []
+    triplets = []
 
     for line in raw_lines:
         s = line.strip()
@@ -111,25 +129,43 @@ def normalize_cube_content(content_str, fallback_title="Custom Look"):
                     r = max(0.0, min(1.0, float(parts[0])))
                     g = max(0.0, min(1.0, float(parts[1])))
                     b = max(0.0, min(1.0, float(parts[2])))
-                    # CRITICAL: NO trailing space. Qt's QString::split(" ") creates an empty 4th token
-                    # if a trailing space is present, causing numPixel * 3 == rgb16.size() to fail and crash!
-                    data_lines.append(f"{r:.6f} {g:.6f} {b:.6f}\r\n")
+                    triplets.append((r, g, b))
                 except ValueError:
                     pass
 
-    if not size or len(data_lines) != size**3:
+    if not size or len(triplets) != size**3:
         return None
+
+    t = max(0.0, min(1.0, float(intensity) / 100.0))
+    data_lines = []
+    if t >= 0.9999 or size < 2:
+        # CRITICAL: NO trailing space. Qt's QString::split(" ") creates an empty 4th token
+        # if a trailing space is present, causing numPixel * 3 == rgb16.size() to fail and crash!
+        for r, g, b in triplets:
+            data_lines.append(f"{r:.6f} {g:.6f} {b:.6f}\r\n")
+    else:
+        inv_s = 1.0 / (size - 1)
+        s2 = size * size
+        for idx, (r, g, b) in enumerate(triplets):
+            ir = (idx % size) * inv_s
+            ig = ((idx // size) % size) * inv_s
+            ib = (idx // s2) * inv_s
+            br = max(0.0, min(1.0, ir + (r - ir) * t))
+            bg = max(0.0, min(1.0, ig + (g - ig) * t))
+            bb = max(0.0, min(1.0, ib + (b - ib) * t))
+            data_lines.append(f"{br:.6f} {bg:.6f} {bb:.6f}\r\n")
 
     out = [f'TITLE "{title}"\r\n', f'LUT_3D_SIZE {size}\r\n\r\n']
     out.extend(data_lines)
     return "".join(out).encode("latin1")
 
-def deploy_lut_to_studio(src_path):
+def deploy_lut_to_studio(src_path, intensity=None):
     try:
+        eff_intensity = get_active_intensity() if intensity is None else _write_active_intensity(intensity)
         with open(src_path, "r", encoding="latin1") as f:
             content = f.read()
         fallback = os.path.splitext(os.path.basename(src_path))[0]
-        normalized = normalize_cube_content(content, fallback)
+        normalized = normalize_cube_content(content, fallback, intensity=eff_intensity)
         if not normalized:
             # Safe fallback if input file corrupted
             stock_path = os.path.join(CUSTOM_LUTS_DIR, "00_Stock_Rec709.cube")
@@ -146,7 +182,11 @@ def deploy_lut_to_studio(src_path):
             except Exception:
                 pass
         if success:
-            _write_active_marker(os.path.basename(src_path))
+            try:
+                rel_marker = os.path.relpath(src_path, CUSTOM_LUTS_DIR).replace("\\", "/")
+            except ValueError:
+                rel_marker = os.path.basename(src_path)
+            _write_active_marker(rel_marker)
         return success
     except Exception as e:
         log(f"Error deploying LUT: {e}")
@@ -155,14 +195,22 @@ def deploy_lut_to_studio(src_path):
 def get_lut_files():
     if not os.path.exists(CUSTOM_LUTS_DIR):
         return []
-    # Dynamic live rescan of the Custom_LUTs directory
-    files = [f for f in os.listdir(CUSTOM_LUTS_DIR) if f.lower().endswith(".cube")]
-    # Ensure stock is first
-    stock_files = [f for f in files if "stock" in f.lower() or f.startswith("00_")]
-    other_files = [f for f in files if f not in stock_files]
+    # Dynamic live recursive rescan of the Custom_LUTs directory
+    files = []
+    for dp, dns, fns in os.walk(CUSTOM_LUTS_DIR):
+        dns.sort(key=lambda s: s.lower())
+        for fn in fns:
+            if fn.lower().endswith(".cube"):
+                rel = os.path.relpath(os.path.join(dp, fn), CUSTOM_LUTS_DIR).replace("\\", "/")
+                files.append(rel)
+    # Ensure stock/00_ files are first, then top-level LUTs, then subfolder LUTs
+    stock_files = [f for f in files if "/" not in f and ("stock" in f.lower() or f.startswith("00_"))]
+    top_other = [f for f in files if "/" not in f and f not in stock_files]
+    sub_files = [f for f in files if "/" in f]
     stock_files.sort()
-    other_files.sort(key=lambda s: s.lower())
-    return stock_files + other_files
+    top_other.sort(key=lambda s: s.lower())
+    sub_files.sort(key=lambda s: s.lower())
+    return stock_files + top_other + sub_files
 
 KNOWN_LABELS = {
     "00_Stock_Rec709.cube": "Stock Rec.709",
@@ -210,18 +258,24 @@ KNOWN_LABELS = {
 }
 
 def format_lut_label(filename):
-    if filename in KNOWN_LABELS:
-        return KNOWN_LABELS[filename]
-    name = os.path.splitext(filename)[0]
+    base = os.path.basename(filename)
+    if base in KNOWN_LABELS:
+        return KNOWN_LABELS[base]
+    prefix = ""
+    if "/" in filename:
+        folder = filename.split("/", 1)[0]
+        if folder.lower() == "studio_filters":
+            prefix = "[F] "
+    name = os.path.splitext(base)[0]
     if name.startswith("00_") or name.startswith("---_"):
         name = name.lstrip("-0_")
     name = re.sub(r'\(by Adobe\)', '', name, flags=re.IGNORECASE)
     name = re.sub(r'[\._\-]+', ' ', name)
     name = re.sub(r'\s+', ' ', name).strip()
     words = [w.capitalize() if not w.isupper() else w for w in name.split(' ')]
-    name = " ".join(words)
-    if len(name) > 24:
-        name = name[:22] + ".."
+    name = prefix + " ".join(words)
+    if len(name) > 26:
+        name = name[:24] + ".."
     return name
 
 def reset_to_stock():
@@ -232,8 +286,14 @@ def reset_to_stock():
 
 def get_active_index(files):
     marked = _read_active_marker()
-    if marked and marked in files:
-        return files.index(marked)
+    if marked:
+        marked_norm = marked.replace("\\", "/")
+        if marked_norm in files:
+            return files.index(marked_norm)
+        marked_base = os.path.basename(marked_norm)
+        for idx, f_name in enumerate(files):
+            if os.path.basename(f_name) == marked_base:
+                return idx
     sample = os.path.join(STUDIO_ILOG_DIR, TARGET_LUTS[0])
     if not os.path.exists(sample) or not files:
         return 0
@@ -529,6 +589,7 @@ class LutRequestHandler(BaseHTTPRequestHandler):
                 "files": files,
                 "labels": labels,
                 "active_index": active_idx,
+                "intensity": get_active_intensity(),
                 "count": len(files),
                 "thumb_mtime": round(thumb_mtime, 3),
                 "has_thumbnail": thumb_path is not None
@@ -585,15 +646,22 @@ class LutRequestHandler(BaseHTTPRequestHandler):
 
         elif path == "/switch":
             idx = int(query.get("index", [0])[0])
+            req_intensity = None
+            if "intensity" in query:
+                try:
+                    req_intensity = max(0, min(100, int(round(float(query["intensity"][0])))))
+                except ValueError:
+                    req_intensity = None
             if 0 <= idx < len(files):
                 selected = files[idx]
                 src = os.path.join(CUSTOM_LUTS_DIR, selected)
-                # Automatically normalizes formatting to prevent any engine crashes
-                success_count = deploy_lut_to_studio(src)
+                # Automatically normalizes formatting and blends intensity toward identity
+                success_count = deploy_lut_to_studio(src, intensity=req_intensity)
                 resp = json.dumps({
                     "status": "ok",
                     "active": selected,
                     "index": idx,
+                    "intensity": get_active_intensity(),
                     "copied": success_count
                 }).encode("utf-8")
             else:
@@ -603,6 +671,33 @@ class LutRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(resp)))
             self.end_headers()
             self.wfile.write(resp)
+
+        elif path == "/intensity":
+            if "value" in query:
+                try:
+                    val = max(0, min(100, int(round(float(query["value"][0])))))
+                except ValueError:
+                    val = get_active_intensity()
+                _write_active_intensity(val)
+                active_idx = get_active_index(files)
+                copied = 0
+                active_file = ""
+                if 0 <= active_idx < len(files):
+                    active_file = files[active_idx]
+                    src = os.path.join(CUSTOM_LUTS_DIR, active_file)
+                    copied = deploy_lut_to_studio(src, intensity=val)
+                self._send_json({
+                    "status": "ok",
+                    "intensity": get_active_intensity(),
+                    "active": active_file,
+                    "index": active_idx,
+                    "copied": copied,
+                })
+            else:
+                self._send_json({
+                    "status": "ok",
+                    "intensity": get_active_intensity(),
+                })
 
         elif path == "/denoise":
             flag_file = r"C:\Users\Public\denoise.flag"
