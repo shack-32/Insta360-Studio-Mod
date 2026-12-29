@@ -7,6 +7,8 @@ import glob
 import time
 import io
 import threading
+import webbrowser
+import hashlib
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
@@ -24,7 +26,18 @@ _LOCAL_ILOG = os.path.expandvars(r"%LOCALAPPDATA%\Insta360\Apps\Insta360 Studio\
 _PF_ILOG = r"C:\Program Files\Insta360 Studio\data\i_log"
 STUDIO_ILOG_DIR = _LOCAL_ILOG if os.path.isdir(_LOCAL_ILOG) else _PF_ILOG
 LOG_FILE = os.path.join(SCRIPT_DIR, "lut_service.log")
-PORT = 8999
+ACTIVE_LUT_MARKER = os.path.join(SCRIPT_DIR, "active_lut.txt")
+PORT = int(os.environ.get("LUT_SERVICE_PORT", "8999"))
+
+from export_debug import (
+    DEBUG_FLAG,
+    DEBUG_LOG,
+    DENOISE_FLAG,
+    NOTHUMB_FLAG,
+    DebugRuntime,
+    ExportDebugStore,
+    render_debug_html,
+)
 
 # Studio caches per-clip thumbnails here; the most recently written one is the
 # best proxy for the clip the user currently has open.
@@ -33,6 +46,11 @@ PREVIEW_SIZE = (160, 90)
 _preview_cache = {}
 _lut_cache = {}
 _preview_lock = threading.Lock()
+_debug_store = None
+_debug_runtime = None
+_debug_lock = threading.Lock()
+_hash_cache = {}
+_hash_cache_lock = threading.Lock()
 
 TARGET_LUTS = [
     "X5_I-Log_To_Rec.709_V1.0.cube",
@@ -40,6 +58,24 @@ TARGET_LUTS = [
     "X6_I-Log_To_Rec.709_V1.4.cube",
     "Luna_I-Log_to_Rec709.cube"
 ]
+
+
+def _write_active_marker(filename):
+    try:
+        tmp = ACTIVE_LUT_MARKER + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(filename)
+        os.replace(tmp, ACTIVE_LUT_MARKER)
+    except Exception:
+        pass
+
+
+def _read_active_marker():
+    try:
+        with open(ACTIVE_LUT_MARKER, "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except Exception:
+        return ""
 
 def log(msg):
     try:
@@ -109,6 +145,8 @@ def deploy_lut_to_studio(src_path):
                 success += 1
             except Exception:
                 pass
+        if success:
+            _write_active_marker(os.path.basename(src_path))
         return success
     except Exception as e:
         log(f"Error deploying LUT: {e}")
@@ -193,6 +231,9 @@ def reset_to_stock():
     return deploy_lut_to_studio(stock_path) == len(TARGET_LUTS)
 
 def get_active_index(files):
+    marked = _read_active_marker()
+    if marked and marked in files:
+        return files.index(marked)
     sample = os.path.join(STUDIO_ILOG_DIR, TARGET_LUTS[0])
     if not os.path.exists(sample) or not files:
         return 0
@@ -209,6 +250,89 @@ def get_active_index(files):
     except Exception:
         pass
     return 0
+
+
+def get_active_look():
+    files = get_lut_files()
+    if not files:
+        return {"file": "", "name": "No LUTs found"}
+    idx = get_active_index(files)
+    filename = files[idx]
+    return {"file": filename, "name": format_lut_label(filename)}
+
+
+def _cached_sha256(path):
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return ""
+    key = (stat.st_mtime_ns, stat.st_size)
+    with _hash_cache_lock:
+        cached = _hash_cache.get(path)
+        if cached and cached[0] == key:
+            return cached[1]
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(2 * 1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return ""
+    value = digest.hexdigest()
+    with _hash_cache_lock:
+        _hash_cache[path] = (key, value)
+    return value
+
+
+def get_binary_patch_state():
+    studio_dir = os.path.dirname(os.path.dirname(STUDIO_ILOG_DIR))
+    installed_exe = os.path.join(studio_dir, "Insta360 Studio.exe")
+    installed_worker = os.path.join(studio_dir, "studio_worker.dll")
+    expected_exe = os.path.join(SCRIPT_DIR, "Insta360 Studio_lutmod.exe")
+    expected_worker = os.path.join(SCRIPT_DIR, "studio_worker_nodenoise.dll")
+    exe_ok = bool(_cached_sha256(installed_exe)) and _cached_sha256(installed_exe) == _cached_sha256(expected_exe)
+    worker_ok = bool(_cached_sha256(installed_worker)) and _cached_sha256(installed_worker) == _cached_sha256(expected_worker)
+    state = "patched" if exe_ok and worker_ok else ("stock" if not exe_ok and not worker_ok else "mixed")
+    return {
+        "exe_patched": exe_ok,
+        "worker_patched": worker_ok,
+        "state": state,
+        "installed_exe": installed_exe,
+        "installed_worker": installed_worker,
+    }
+
+
+def debug_snapshot():
+    look = get_active_look()
+    return {
+        "denoise_flag": os.path.exists(DENOISE_FLAG),
+        "nothumb_flag": os.path.exists(NOTHUMB_FLAG),
+        "look_name": look["name"],
+        "look_file": look["file"],
+        "binary_state": get_binary_patch_state(),
+    }
+
+
+def open_debug_window(url):
+    try:
+        webbrowser.open_new_tab(url)
+    except Exception as exc:
+        log(f"Could not open Export Debug Window: {exc}")
+
+
+def get_debug_runtime():
+    global _debug_store, _debug_runtime
+    with _debug_lock:
+        if _debug_runtime is None:
+            _debug_store = ExportDebugStore(snapshot_provider=debug_snapshot)
+            _debug_runtime = DebugRuntime(
+                _debug_store,
+                debug_snapshot,
+                port=PORT,
+                open_browser=open_debug_window,
+                logger=log,
+            )
+        return _debug_runtime
 
 
 # ---------------------------------------------------------------------------
@@ -361,6 +485,15 @@ class LutRequestHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         pass
+
+    def _send_json(self, payload, status=200):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def end_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -523,240 +656,65 @@ class LutRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(resp)
 
-        elif self.path == "/debug":
-            debug_flag = r"C:\Users\Public\export_debug.flag"
-            if not os.path.exists(debug_flag):
-                try:
-                    with open(debug_flag, "w") as f:
-                        f.write("1")
-                    log("Export Debug Capture ENABLED (opened /debug)")
-                except Exception as e:
-                    log(f"Error creating export_debug flag: {e}")
-
-            html = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>Insta360 Studio - Export Debug Window</title>
-<style>
-  :root {
-    --bg: #141518; --panel: #1e1f24; --border: #2c2e35;
-    --text: #e6e8ec; --muted: #8e94a0; --accent: #facc15;
-    --green: #4ade80; --red: #f87171; --blue: #60a5fa; --purple: #c084fc;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; }
-  header { background: var(--panel); border-bottom: 1px solid var(--border); padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
-  .title { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 8px; }
-  .badges { display: flex; gap: 8px; flex-wrap: wrap; }
-  .badge { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: #262830; border: 1px solid var(--border); }
-  .badge.on { border-color: rgba(74,222,128,0.45); color: var(--green); background: rgba(74,222,128,0.1); }
-  .badge.off { border-color: rgba(248,113,113,0.4); color: var(--red); background: rgba(248,113,113,0.08); }
-  .toolbar { background: var(--panel); border-bottom: 1px solid var(--border); padding: 8px 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  button { background: #2a2d36; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
-  button:hover { background: #343844; }
-  button.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
-  button.active { background: rgba(96,165,250,0.2); border-color: var(--blue); color: var(--blue); }
-  input[type="text"] { background: #141518; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 12px; min-width: 210px; }
-  .spacer { flex: 1; }
-  #log { flex: 1; overflow-y: auto; padding: 12px 16px; font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; line-height: 1.5; }
-  .line { padding: 2px 6px; border-radius: 4px; white-space: pre-wrap; word-break: break-word; }
-  .line:hover { background: rgba(255,255,255,0.04); }
-  .line.denoise { color: #86efac; background: rgba(74,222,128,0.07); }
-  .line.warn { color: #fca5a5; background: rgba(248,113,113,0.08); }
-  .line.lut { color: #fde047; }
-  .line.trans { color: #d8b4fe; }
-  .line.export { color: #93c5fd; }
-  .empty { color: var(--muted); padding: 24px 0; text-align: center; }
-</style>
-</head>
-<body>
-<header>
-  <div class="title">Insta360 Export Debug Window</div>
-  <div class="badges">
-    <span id="b-cap" class="badge">Capture: ...</span>
-    <span id="b-denoise" class="badge">Noise Reduction Flag: ...</span>
-    <span id="b-nothumb" class="badge">No-Thumb Flag: ...</span>
-  </div>
-</header>
-<div class="toolbar">
-  <button id="btn-cap" class="primary" onclick="toggleCapture()">Pause Capture</button>
-  <button onclick="clearLog()">Clear Log</button>
-  <button id="f-pipe" class="active" onclick="setMode('pipeline')">Pipeline &amp; Export</button>
-  <button id="f-all" onclick="setMode('all')">All Worker Logs</button>
-  <input id="search" type="text" placeholder="Filter (e.g. Denoise, Lut, Filter, Export2)..." oninput="render()">
-  <div class="spacer"></div>
-  <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px;">
-    <input id="autoscroll" type="checkbox" checked> Auto-scroll
-  </label>
-</div>
-<div id="log"><div class="empty">Waiting for export pipeline events...</div></div>
-<script>
-let mode = 'pipeline';
-let lastData = { lines: [], capturing: false };
-const PIPE_RE = /(Export2|Exporter|Denoise|BlockDenoise|LutFilter|lut|Filter|MotionBlur|MotionND|Transition|PostFilter|RenderModel|Color|HDR)/i;
-
-function setMode(m) {
-  mode = m;
-  document.getElementById('f-pipe').classList.toggle('active', m === 'pipeline');
-  document.getElementById('f-all').classList.toggle('active', m === 'all');
-  render();
-}
-
-function classify(line) {
-  if (/BlockDenoiseData.*empty|skip|fail|error/i.test(line)) return 'warn';
-  if (/Denoise|BlockDenoise/i.test(line)) return 'denoise';
-  if (/Lut|Filter|Color|MotionBlur|MotionND/i.test(line)) return 'lut';
-  if (/Transition/i.test(line)) return 'trans';
-  if (/Export2|Exporter|RenderModel/i.test(line)) return 'export';
-  return '';
-}
-
-function render() {
-  const el = document.getElementById('log');
-  const q = document.getElementById('search').value.trim().toLowerCase();
-  const lines = (lastData.lines || []).filter(l => {
-    if (mode === 'pipeline' && !PIPE_RE.test(l)) return false;
-    if (q && !l.toLowerCase().includes(q)) return false;
-    return true;
-  });
-  if (!lines.length) {
-    el.innerHTML = '<div class="empty">No matching pipeline events yet. Start an export in Insta360 Studio.</div>';
-    return;
-  }
-  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-  el.innerHTML = lines.map(l => {
-    const cls = classify(l);
-    const esc = l.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    return `<div class="line ${cls}">${esc}</div>`;
-  }).join('');
-  if (document.getElementById('autoscroll').checked && (atBottom || lines.length < 30)) {
-    el.scrollTop = el.scrollHeight;
-  }
-}
-
-async function poll() {
-  try {
-    const r = await fetch('/debug/data');
-    lastData = await r.json();
-    const cap = document.getElementById('b-cap');
-    cap.textContent = 'Capture: ' + (lastData.capturing ? 'ON' : 'OFF');
-    cap.className = 'badge ' + (lastData.capturing ? 'on' : 'off');
-    document.getElementById('btn-cap').textContent = lastData.capturing ? 'Pause Capture' : 'Resume Capture';
-
-    const dn = document.getElementById('b-denoise');
-    dn.textContent = 'Noise Reduction Flag: ' + (lastData.denoise_flag ? 'ON' : 'OFF');
-    dn.className = 'badge ' + (lastData.denoise_flag ? 'on' : 'off');
-
-    const nt = document.getElementById('b-nothumb');
-    nt.textContent = 'No-Thumb Flag: ' + (lastData.nothumb_flag ? 'ON' : 'OFF');
-    nt.className = 'badge ' + (lastData.nothumb_flag ? 'on' : 'off');
-    render();
-  } catch (e) {}
-}
-
-async function toggleCapture() {
-  await fetch('/debug/toggle?enabled=' + (lastData.capturing ? '0' : '1'));
-  poll();
-}
-
-async function clearLog() {
-  await fetch('/debug/clear');
-  poll();
-}
-
-poll();
-setInterval(poll, 1000);
-</script>
-</body>
-</html>"""
-            body = html.encode("utf-8")
+        elif path == "/debug":
+            runtime = get_debug_runtime()
+            runtime.set_capture(True, announce=False)
+            body = render_debug_html().encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
-        elif self.path.startswith("/debug/data"):
-            debug_flag = r"C:\Users\Public\export_debug.flag"
-            debug_log = r"C:\Users\Public\export_debug.log"
-            lines = []
-            if os.path.exists(debug_log):
-                try:
-                    with open(debug_log, "r", encoding="utf-8", errors="replace") as f:
-                        all_lines = [line.rstrip("\r\n") for line in f]
-                        lines = all_lines[-600:]
-                except Exception as e:
-                    lines = [f"[debug_data_error] {e}"]
-            resp = json.dumps({
-                "capturing": os.path.exists(debug_flag),
-                "denoise_flag": os.path.exists(r"C:\Users\Public\denoise.flag"),
-                "nothumb_flag": os.path.exists(r"C:\Users\Public\nothumb.flag"),
-                "log_exists": os.path.exists(debug_log),
-                "lines": lines,
-            }).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(resp)))
-            self.end_headers()
-            self.wfile.write(resp)
+        elif path == "/debug/data":
+            runtime = get_debug_runtime()
+            client_id = query.get("client", [""])[0]
+            task_id = query.get("task", [None])[0]
+            self._send_json(runtime.payload(task_id=task_id, client_id=client_id))
 
-        elif self.path.startswith("/debug/toggle"):
-            debug_flag = r"C:\Users\Public\export_debug.flag"
-            parsed = urlparse(self.path)
-            qs = parse_qs(parsed.query)
-            if "enabled" in qs:
-                want_on = qs["enabled"][0] in ("1", "true", "True")
-                if want_on:
-                    try:
-                        with open(debug_flag, "w") as f:
-                            f.write("1")
-                        log("Export Debug Capture ENABLED")
-                    except Exception as e:
-                        log(f"Error creating export_debug flag: {e}")
-                else:
-                    if os.path.exists(debug_flag):
-                        try:
-                            os.remove(debug_flag)
-                            log("Export Debug Capture DISABLED")
-                        except Exception as e:
-                            log(f"Error removing export_debug flag: {e}")
-            resp = json.dumps({"status": "ok", "capturing": os.path.exists(debug_flag)}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(resp)))
-            self.end_headers()
-            self.wfile.write(resp)
+        elif path == "/debug/toggle":
+            runtime = get_debug_runtime()
+            if "enabled" in query:
+                want_on = query["enabled"][0].strip().lower() in ("1", "true", "yes", "on")
+                runtime.set_capture(want_on)
+            self._send_json({"status": "ok", "capturing": runtime.capturing})
 
-        elif self.path == "/debug/clear":
-            debug_log = r"C:\Users\Public\export_debug.log"
-            if os.path.exists(debug_log):
-                try:
-                    with open(debug_log, "w", encoding="utf-8") as f:
-                        f.write("")
-                except Exception as e:
-                    log(f"Error clearing export_debug.log: {e}")
-            resp = json.dumps({"status": "ok"}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(resp)))
-            self.end_headers()
-            self.wfile.write(resp)
+        elif path == "/debug/clear":
+            runtime = get_debug_runtime()
+            runtime.clear()
+            self._send_json({"status": "ok"})
+
+        elif path == "/debug/status":
+            runtime = get_debug_runtime()
+            self._send_json(runtime.payload())
 
         else:
             self.send_response(404)
             self.end_headers()
 
 def run_server():
-    reset_to_stock()
-    flag_file = r"C:\Users\Public\denoise.flag"
-    if os.path.exists(flag_file):
-        try:
-            os.remove(flag_file)
-        except Exception:
-            pass
     files = get_lut_files()
-    log(f"Server started on port {PORT}. Rescanned Custom_LUTs: found {len(files)} .cube files.")
+    # Preserve the user's LUT and denoise choices across service restarts.
+    # Only recover to the stock look when deployed LUT files are missing/corrupt.
+    lut_ok = all(
+        os.path.exists(os.path.join(STUDIO_ILOG_DIR, name))
+        and os.path.getsize(os.path.join(STUDIO_ILOG_DIR, name)) >= 1024
+        for name in TARGET_LUTS
+    )
+    if not lut_ok:
+        reset_to_stock()
+    elif files and not _read_active_marker():
+        _write_active_marker(files[get_active_index(files)])
+
+    runtime = get_debug_runtime()
+    runtime.start()
+    look = get_active_look()
+    log(
+        f"Server started on port {PORT}. LUTs: {len(files)}. "
+        f"Active look: {look['name']}. Denoise flag: "
+        f"{'ON' if os.path.exists(DENOISE_FLAG) else 'OFF'}."
+    )
     server = ThreadingHTTPServer(("127.0.0.1", PORT), LutRequestHandler)
     server.daemon_threads = True
     server.serve_forever()

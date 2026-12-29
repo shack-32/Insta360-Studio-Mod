@@ -107,7 +107,7 @@ def _patch_single_and_project_export(text):
         "                            InsMultiCheckBox {\n"
         "                                id: denoiseCheckBox\n"
         "                                checked: false\n"
-        "                                text: \"Noise Reduction (Default OFF = Grain, 2.4x Speed)\"\n"
+        "                                text: \"Enable (slower, removes grain)\"\n"
         "                                onToggled: {\n"
         "                                    root.setDenoiseState(checked)\n"
         "                                }\n"
@@ -153,8 +153,20 @@ def _patch_single_and_project_export(text):
         "    }\n\n"
         "    function setDenoiseState(enabled) {\n"
         "        var xhr = new XMLHttpRequest();\n"
-        "        xhr.open('GET', 'http://127.0.0.1:8999/denoise?enabled=' + (enabled ? '1' : '0'), true);\n"
-        "        xhr.send();\n"
+        "        xhr.open('GET', 'http://127.0.0.1:8999/denoise?enabled=' + (enabled ? '1' : '0'), false);\n"
+        "        try {\n"
+        "            xhr.send();\n"
+        "            if (xhr.status === 200) {\n"
+        "                var resp = JSON.parse(xhr.responseText);\n"
+        "                if (typeof resp.enabled !== 'undefined') {\n"
+        "                    denoiseCheckBox.checked = !!resp.enabled;\n"
+        "                }\n"
+        "            } else {\n"
+        "                denoiseCheckBox.checked = !enabled;\n"
+        "            }\n"
+        "        } catch(e) {\n"
+        "            denoiseCheckBox.checked = !enabled;\n"
+        "        }\n"
         "    }\n\n"
         "    function onDialogClosing() {"
     )
@@ -197,8 +209,20 @@ def _patch_batch_export(text):
         "    }\n\n"
         "    function setDenoiseState(enabled) {\n"
         "        var xhr = new XMLHttpRequest();\n"
-        "        xhr.open('GET', 'http://127.0.0.1:8999/denoise?enabled=' + (enabled ? '1' : '0'), true);\n"
-        "        xhr.send();\n"
+        "        xhr.open('GET', 'http://127.0.0.1:8999/denoise?enabled=' + (enabled ? '1' : '0'), false);\n"
+        "        try {\n"
+        "            xhr.send();\n"
+        "            if (xhr.status === 200) {\n"
+        "                var resp = JSON.parse(xhr.responseText);\n"
+        "                if (typeof resp.enabled !== 'undefined') {\n"
+        "                    denoiseCheckBox.checked = !!resp.enabled;\n"
+        "                }\n"
+        "            } else {\n"
+        "                denoiseCheckBox.checked = !enabled;\n"
+        "            }\n"
+        "        } catch(e) {\n"
+        "            denoiseCheckBox.checked = !enabled;\n"
+        "        }\n"
         "    }\n\n"
         "    Component.onCompleted: {\n        root.ready = true\n        Qt.callLater(root.checkDenoiseState)\n    }"
     )
@@ -221,7 +245,7 @@ def _patch_batch_export(text):
         "                InsMultiCheckBox {\n"
         "                    id: denoiseCheckBox\n"
         "                    checked: false\n"
-        "                    text: \"Noise Reduction (Default OFF = Grain, 2.4x Speed)\"\n"
+        "                    text: \"Enable (slower, removes grain)\"\n"
         "                    onToggled: {\n"
         "                        root.setDenoiseState(checked)\n"
         "                    }\n"
@@ -316,46 +340,5 @@ def apply_qml_patches_to_exe(data):
         data[len_off + 4:len_off + 4 + q_len] = padded
         print(f"  [+] QML {qml_name}: unlocked ({q_len} bytes)")
 
-
-def get_worker_patch():
-    cave_va = 0x186AA68A0
-    iat_va = 0x186AA7510
-    func_va = 0x18318F240
-
-    flag_str = b"C:\\Users\\Public\\denoise.flag\x00"
-    flag_offset = 0x28
-    flag_va = cave_va + flag_offset
-
-    disp_flag = flag_va - (cave_va + 0x0B)
-    disp_iat = iat_va - (cave_va + 0x11)
-    disp_func = func_va - (cave_va + 0x24)
-    disp_je = 0x24 - (0x18 + 2)
-
-    cave_code = bytearray()
-    cave_code += bytes([0x48, 0x83, 0xEC, 0x28])
-    cave_code += bytes([0x48, 0x8D, 0x0D]) + struct.pack('<i', disp_flag)
-    cave_code += bytes([0xFF, 0x15]) + struct.pack('<i', disp_iat)
-    cave_code += bytes([0x48, 0x83, 0xC4, 0x28])
-    cave_code += bytes([0x83, 0xF8, 0xFF])
-    cave_code += bytes([0x74, disp_je])
-    cave_code += bytes([0x89, 0xDA])
-    cave_code += bytes([0x48, 0x89, 0xF1])
-    cave_code += bytes([0xE9]) + struct.pack('<i', disp_func)
-    cave_code += bytes([0x31, 0xC0, 0xC3, 0x90])
-    cave_code += flag_str
-
-    call_site_va = 0x18318F71E
-    disp_call = cave_va - (call_site_va + 5)
-    call_patch = bytes([0xE8]) + struct.pack('<i', disp_call)
-
-    return cave_code, call_patch
-
-
 if __name__ == "__main__":
-    cave_code, call_patch = get_worker_patch()
-    print(f"Cave code size: {len(cave_code)} bytes, Call patch: {call_patch.hex()}")
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
-    for i in md.disasm(cave_code[:0x28], 0x186AA68A0):
-        print(f"0x{i.address:X}: {i.mnemonic} {i.op_str}")
-    for i in md.disasm(call_patch, 0x18318F71E):
-        print(f"0x{i.address:X}: {i.mnemonic} {i.op_str}")
+    print("Insta360 Studio 6.1.2 QML patch helpers. Use apply_all_patches.py to build/deploy.")

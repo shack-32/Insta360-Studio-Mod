@@ -1,122 +1,128 @@
-<#
-.SYNOPSIS
-    Insta360 Studio Mod Suite Installer & Manager
-.DESCRIPTION
-    Applies 2.4x export speedup, universal custom LUT support, in-app native
-    LUT selector dropdown and AquaVision-style preset cards, and unlocked video adjustments.
-#>
 param(
-    [string]$InstallDir = "C:\Program Files\Insta360 Studio",
+    [string]$InstallDir = "",
     [switch]$Uninstall
 )
 
-# Auto-elevate to Administrator if needed
+$ErrorActionPreference = "Stop"
+$ScriptDir = $PSScriptRoot
+$LocalInstall = Join-Path $env:LOCALAPPDATA "Insta360\Apps\Insta360 Studio\current"
+$ProgramFilesInstall = "C:\Program Files\Insta360 Studio"
+
+if ([string]::IsNullOrWhiteSpace($InstallDir)) {
+    if (Test-Path (Join-Path $LocalInstall "Insta360 Studio.exe")) {
+        $InstallDir = $LocalInstall
+    } elseif (Test-Path (Join-Path $ProgramFilesInstall "Insta360 Studio.exe")) {
+        $InstallDir = $ProgramFilesInstall
+    } else {
+        Write-Host "[!] Insta360 Studio 6.1.2 was not found in LocalAppData or Program Files." -ForegroundColor Red
+        exit 1
+    }
+}
+
+$ExePath = Join-Path $InstallDir "Insta360 Studio.exe"
+if (-not (Test-Path $ExePath)) {
+    Write-Host "[!] Insta360 Studio.exe not found at: $InstallDir" -ForegroundColor Red
+    exit 1
+}
+
+# Only Program Files needs elevation. The normal 6.1.2 install lives in LocalAppData.
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $isAdmin) {
-    Write-Host "Requesting Administrator privileges..." -ForegroundColor Yellow
-    $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+$needsAdmin = $InstallDir.TrimEnd('\') -ieq "C:\Program Files\Insta360 Studio"
+if ($needsAdmin -and -not $isAdmin) {
+    $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -InstallDir `"$InstallDir`""
     if ($Uninstall) { $argList += " -Uninstall" }
     Start-Process powershell.exe -ArgumentList $argList -Verb RunAs
     exit
 }
 
-$ScriptDir = $PSScriptRoot
-$PythonScript = Join-Path $ScriptDir "patch_studio.py"
-$QmlSource = Join-Path $ScriptDir "L.qml"
-$QmlDest = "C:\Users\Public\L.qml"
+function Find-Python {
+    $candidates = @()
+    $cmd = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -notlike "*\WindowsApps\*") { $candidates += $cmd.Source }
+    $candidates += (Join-Path $env:LOCALAPPDATA "Python\pythoncore-3.14-64\python.exe")
+    $candidates += (Join-Path $env:LOCALAPPDATA "Python\pythoncore-3.13-64\python.exe")
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) { return $candidate }
+    }
+    throw "Python was not found. Install Python 3.8+ or add python.exe to PATH."
+}
+
+function Find-Pythonw([string]$PythonExe) {
+    $sibling = Join-Path (Split-Path $PythonExe -Parent) "pythonw.exe"
+    if (Test-Path $sibling) { return $sibling }
+    $cmd = Get-Command pythonw.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $PythonExe
+}
+
+$PythonExe = Find-Python
+$PythonwExe = Find-Pythonw $PythonExe
 $ServiceScript = Join-Path $ScriptDir "lut_service.py"
 $RegPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $RegKey = "Insta360LutService"
+$PublicQml = @("C:\Users\Public\L.qml", "C:\Users\Public\T.qml")
 
-Write-Host "===========================================================" -ForegroundColor Cyan
-Write-Host "       Insta360 Studio Mod Suite - Automated Installer     " -ForegroundColor Cyan
-Write-Host "===========================================================" -ForegroundColor Cyan
-
-if (-not (Test-Path $InstallDir)) {
-    Write-Host "[!] Insta360 Studio installation not found at: $InstallDir" -ForegroundColor Red
-    pause
-    exit
+function Stop-ModServices {
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like "*lut_service.py*" } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Get-Process -Name "Insta360 Studio", "studio-exporter-service", "studio-thumbnail-service" -ErrorAction SilentlyContinue |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 800
 }
 
-# Run patch_studio.py
-$pyArgs = @("`"$PythonScript`"", "`"$InstallDir`"")
-if ($Uninstall) { $pyArgs += "--restore" }
-
-Write-Host "`nRunning binary patcher..." -ForegroundColor Yellow
-Start-Process python -ArgumentList $pyArgs -NoNewWindow -Wait
-
-$pythonw = "C:\Users\shane\AppData\Local\Python\bin\pythonw.exe"
-if (-not (Test-Path $pythonw)) { $pythonw = "pythonw.exe" }
+Write-Host "===========================================================" -ForegroundColor Cyan
+Write-Host "       Insta360 Studio 6.1.2 Mod Suite - Installer          " -ForegroundColor Cyan
+Write-Host "===========================================================" -ForegroundColor Cyan
+Write-Host "Install: $InstallDir"
 
 if ($Uninstall) {
-    # Uninstall procedures
-    Write-Host "`nRemoving autostart service and files..." -ForegroundColor Yellow
+    Stop-ModServices
+    Write-Host "[*] Restoring stock binaries and LUT profiles..." -ForegroundColor Yellow
+    Copy-Item -LiteralPath (Join-Path $ScriptDir "Insta360 Studio_stock.exe") -Destination $ExePath -Force
+    Copy-Item -LiteralPath (Join-Path $ScriptDir "studio_worker_stock.dll") -Destination (Join-Path $InstallDir "studio_worker.dll") -Force
+    & $PythonExe -c "import os,sys; os.chdir(sys.argv[1]); import lut_service as s; sys.exit(0 if s.reset_to_stock() else 1)" "$ScriptDir"
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not reset the LUT profiles to stock." }
+    foreach ($qml in $PublicQml) {
+        if (Test-Path $qml) { Remove-Item -LiteralPath $qml -Force -ErrorAction SilentlyContinue }
+    }
     Remove-ItemProperty -Path $RegPath -Name $RegKey -ErrorAction SilentlyContinue
-    if (Test-Path $QmlDest) { Remove-Item $QmlDest -Force -ErrorAction SilentlyContinue }
-    
-    # Remove Desktop Shortcuts
-    $desktop = [Environment]::GetFolderPath('Desktop')
-    $s1Path = Join-Path $desktop "Insta360 Live LUT Selector.lnk"
-    $s2Path = Join-Path $desktop "Insta360 Mod Manager & Denoise Switcher.lnk"
-    if (Test-Path $s1Path) { Remove-Item $s1Path -Force }
-    if (Test-Path $s2Path) { Remove-Item $s2Path -Force }
-    Write-Host "[✓] Uninstalled successfully." -ForegroundColor Green
-} else {
-    # Install procedures
-    Write-Host "`nDeploying QML UI components..." -ForegroundColor Yellow
-    if (Test-Path $QmlSource) {
-        Copy-Item -Path $QmlSource -Destination $QmlDest -Force
-        Write-Host "[✓] Deployed L.qml to $QmlDest" -ForegroundColor Green
+    $desktop = [Environment]::GetFolderPath("Desktop")
+    foreach ($name in @("Insta360 Mod Launcher.lnk", "Insta360 Live LUT Selector.lnk", "Insta360 Mod Manager & Denoise Switcher.lnk")) {
+        $shortcut = Join-Path $desktop $name
+        if (Test-Path $shortcut) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue }
     }
-
-    # Grant write permissions to data\i_log for background switcher
-    $iLogDir = Join-Path $InstallDir "data\i_log"
-    icacls $iLogDir /grant "Users:(OI)(CI)F" /T | Out-Null
-
-    # Configure Autostart for Background LUT Switcher Service
-    Write-Host "`nConfiguring Background LUT Switcher Service..." -ForegroundColor Yellow
-    Set-ItemProperty -Path $RegPath -Name $RegKey -Value "`"$pythonw`" `"$ServiceScript`""
-    Write-Host "[✓] Registered in HKCU Run registry." -ForegroundColor Green
-
-    # Launch service if not currently running
-    $isRunning = $false
-    try {
-        $resp = Invoke-RestMethod -Uri "http://127.0.0.1:8999/list" -TimeoutSec 2 -ErrorAction Stop
-        if ($resp) { $isRunning = $true }
-    } catch {}
-
-    if (-not $isRunning) {
-        Write-Host "[*] Starting background LUT service..." -ForegroundColor Yellow
-        Start-Process -FilePath $pythonw -ArgumentList "`"$ServiceScript`"" -WorkingDirectory $ScriptDir
-    }
-    Write-Host "[✓] Background LUT service active on http://127.0.0.1:8999" -ForegroundColor Green
-
-    # Create Desktop shortcuts
-    Write-Host "`nConfiguring Desktop Shortcuts..." -ForegroundColor Yellow
-    $desktop = [Environment]::GetFolderPath('Desktop')
-    $ws = New-Object -ComObject WScript.Shell
-    $iconPath = Join-Path $InstallDir "Insta360 Studio.exe,0"
-
-    # 1. Standalone LUT Picker Shortcut
-    $s1 = $ws.CreateShortcut((Join-Path $desktop "Insta360 Live LUT Selector.lnk"))
-    $s1.TargetPath = $pythonw
-    $s1.Arguments = "`"" + (Join-Path $ScriptDir "Insta360_LUT_Picker.pyw") + "`""
-    $s1.WorkingDirectory = $ScriptDir
-    $s1.IconLocation = $iconPath
-    $s1.Description = "Real-time Live LUT Switcher for Insta360 Studio"
-    $s1.Save()
-
-    # 2. Mod Manager Shortcut
-    $s2 = $ws.CreateShortcut((Join-Path $desktop "Insta360 Mod Manager & Denoise Switcher.lnk"))
-    $s2.TargetPath = "powershell.exe"
-    $s2.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"" + (Join-Path $ScriptDir "ToggleDenoise.ps1") + "`""
-    $s2.WorkingDirectory = $ScriptDir
-    $s2.IconLocation = $iconPath
-    $s2.Description = "Toggle Denoise, Deploy Mods, Manage LUTs"
-    $s2.Save()
-
-    Write-Host "[✓] Desktop shortcuts verified." -ForegroundColor Green
+    Write-Host "[OK] Stock binaries, LUTs, shortcuts, and autostart entry restored." -ForegroundColor Green
+    exit 0
 }
 
-Write-Host "`nOperation completed successfully." -ForegroundColor Green
-Start-Sleep -Seconds 2
+Stop-ModServices
+Write-Host "[*] Building and deploying the 6.1.2 binaries and QML..." -ForegroundColor Yellow
+& $PythonExe (Join-Path $ScriptDir "apply_all_patches.py")
+if ($LASTEXITCODE -ne 0) { throw "Patch build/deploy failed." }
+
+Write-Host "[*] Registering the startup service..." -ForegroundColor Yellow
+Set-ItemProperty -Path $RegPath -Name $RegKey -Value "`"$PythonwExe`" `"$ServiceScript`""
+
+$running = $false
+try {
+    $ping = Invoke-RestMethod -Uri "http://127.0.0.1:8999/ping" -TimeoutSec 2 -ErrorAction Stop
+    if ($ping.status -eq "ok") { $running = $true }
+} catch {}
+if (-not $running) {
+    Start-Process -FilePath $PythonwExe -ArgumentList "`"$ServiceScript`"" -WorkingDirectory $ScriptDir
+    Start-Sleep -Seconds 2
+}
+
+$desktop = [Environment]::GetFolderPath("Desktop")
+$shell = New-Object -ComObject WScript.Shell
+$shortcutPath = Join-Path $desktop "Insta360 Mod Launcher.lnk"
+$shortcut = $shell.CreateShortcut($shortcutPath)
+$shortcut.TargetPath = Join-Path $ScriptDir "Insta360 Mod Launcher.bat"
+$shortcut.WorkingDirectory = $ScriptDir
+$shortcut.IconLocation = "$ExePath,0"
+$shortcut.Description = "Insta360 Studio 6.1.2 Mod Launcher"
+$shortcut.Save()
+
+Write-Host "[OK] Installed. The launcher starts the local service automatically." -ForegroundColor Green
+Write-Host "     Debug window: http://127.0.0.1:8999/debug" -ForegroundColor Cyan

@@ -1,8 +1,8 @@
 {
-  "version": "1.5",
+  "version": "1.8",
   "target_app_version": "6.1.2",
   "name": "Insta360 Studio Mod Suite",
-  "description": "2.4x Export Speedup (Denoise Bypass), Universal Custom LUT Support, Live LUT Switcher, LUT-independent Colour Adjustments, Toggle-controlled Motion ND (default OFF), and Disable Thumbnails/Waveforms for Insta360 Studio 6.1.2",
+  "description": "Dynamic Export Noise Reduction and task-aware Export Debug Window, Universal Custom LUT Support, Live LUT Switcher, LUT-independent Colour Adjustments, Toggle-controlled Motion ND (default OFF), Stabilization unlocks, and Disable Thumbnails/Waveforms for Insta360 Studio 6.1.2",
   "patches": [
     {
       "target": "studio_worker.dll",
@@ -27,6 +27,54 @@
       "patched_hex": "51524883ec28488d0d1b000000ff150db413004883c4285a5983f8ff7405e95d9b42fc31c0c39090433a5c55736572735c5075626c69635c64656e6f6973652e666c616700",
       "instructions_original": "16-byte aligned padding (null bytes)",
       "instructions_patched": "sub rsp,28h; lea rcx,flag; call GetFileAttributesA; add rsp,28h; cmp eax,-1; je skip; mov edx,r12d; mov rcx,rbx; jmp 0x184572e10; skip: xor eax,eax; ret"
+    },
+    {
+      "target": "studio_worker.dll",
+      "type": "bytes",
+      "name": "Dynamic Denoise Settings Gate (filter/denoise Override)",
+      "description": "Replaces the cached QSettings filter/denoise reader at 0x184b1e5d0 with a direct check of C:\\Users\\Public\\denoise.flag. The stock gate was rejecting the export before the dynamic helper ran whenever Studio's persisted setting was stale.",
+      "file_offset": "0x4B1DBD0",
+      "virtual_address": "0x184B1E5D0",
+      "original_hex": "48895c2410574881ec80000000488b05841d73054833c44889442470",
+      "patched_hex": "4883ec28488d0dddac6203ff15cf6076034883c42883f8ff0f95c0c3",
+      "instructions_original": "mov [rsp+0x10],rbx; push rdi; sub rsp,0x80; stack-cookie prologue; QSettings::value(\"filter/denoise\").toBool()",
+      "instructions_patched": "sub rsp,0x28; lea rcx,\"C:\\\\Users\\\\Public\\\\denoise.flag\"; call GetFileAttributesA; add rsp,0x28; cmp eax,-1; setne al; ret"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "bytes",
+      "name": "Main App Denoise Request Unlock (filter/denoise Getter)",
+      "description": "Forces the main Studio app's cached filter/denoise reader (0x143f16650) to true. This makes project/export setup always carry the denoise request through to studio_worker.dll, where the dynamic flag gate decides ON vs OFF at render time. Previously a stale false value here prevented GetBlockDenoiseData from ever being called.",
+      "file_offset": "0x3F15C50",
+      "virtual_address": "0x143F16650",
+      "original_hex": "48895c241057",
+      "patched_hex": "b001c3909090",
+      "instructions_original": "mov [rsp+0x10],rbx; push rdi; ... QSettings::value(\"filter/denoise\").toBool()",
+      "instructions_patched": "mov al,1; ret; nop; nop; nop"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "bytes",
+      "name": "Export Denoise Eligibility Unlock",
+      "description": "Forces the main app's multi-frame export denoise eligibility helper (0x14852c670) to true. It rejected the current export before the requested denoise flag was written into the export parameters. The worker flag gate still decides whether the denoiser executes.",
+      "file_offset": "0x852BC70",
+      "virtual_address": "0x14852C670",
+      "original_hex": "48895c240857",
+      "patched_hex": "b001c3909090",
+      "instructions_original": "mov [rsp+8],rbx; push rdi; sub rsp,...; width/height/camera support checks",
+      "instructions_patched": "mov al,1; ret; nop; nop; nop"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "bytes",
+      "name": "Export Denoise Table Population Unlock (Ignore I-Log/LUT Gate)",
+      "description": "NOPs the conditional skip at 0x144d7e78a after calling 0x144de9550 -> 0x148570920(mediaPath, enableLut). Previously, I-Log/log footage with Restore LUT OFF returned true from 0x144de9550 and skipped appending the clip entry to blockDenoiseParam, leaving count[p4+0x30]=0 so studio_worker.dll exited early at 0x184572ec4. Worker denoise.flag gate still controls ON vs OFF.",
+      "file_offset": "0x4D7DD8A",
+      "virtual_address": "0x144D7E78A",
+      "original_hex": "0f8568040000",
+      "patched_hex": "909090909090",
+      "instructions_original": "jne 0x144d7ebf8",
+      "instructions_patched": "nop; nop; nop; nop; nop; nop"
     },
     {
       "target": "Insta360 Studio.exe",
@@ -87,6 +135,66 @@
       "patched_hex": "C39090909090",
       "instructions_original": "push rbx; sub rsp, 0x20",
       "instructions_patched": "ret; nop; nop; nop; nop; nop"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "bytes",
+      "name": "ModifyLutEnableCommand Redo Reset Bypass",
+      "description": "Changes jne 0x144e6dae2 to unconditional jmp after setEnableLut(newVal) so disabling Restore LUT does not zero out Effect Filters or image adjustments.",
+      "file_offset": "0x4E6CFA8",
+      "virtual_address": "0x144E6D9A8",
+      "original_hex": "0f8534010000",
+      "patched_hex": "e93501000090",
+      "instructions_original": "jne 0x144e6dae2",
+      "instructions_patched": "jmp 0x144e6dae2; nop"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "bytes",
+      "name": "ModifyLutEnableCommand Undo Reset Bypass",
+      "description": "Changes jne 0x144e6dd3b to unconditional jmp in ModifyLutEnableCommand::undo() so undoing a LUT toggle does not overwrite filters or image adjustments.",
+      "file_offset": "0x4E6D15D",
+      "virtual_address": "0x144E6DB5D",
+      "original_hex": "0f85d8010000",
+      "patched_hex": "e9d901000090",
+      "instructions_original": "jne 0x144e6dd3b",
+      "instructions_patched": "jmp 0x144e6dd3b; nop"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "bytes",
+      "name": "Filter Auto-LUT & Reset Command Bypass",
+      "description": "Changes jne 0x144e6e354 to unconditional jmp so modifying filters/adjustments with Restore LUT off does not force LUT on or reset the other 6 adjustment flags.",
+      "file_offset": "0x4E6D838",
+      "virtual_address": "0x144E6E238",
+      "original_hex": "0f8516010000",
+      "patched_hex": "e91701000090",
+      "instructions_original": "jne 0x144e6e354",
+      "instructions_patched": "jmp 0x144e6e354; nop"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "bytes",
+      "name": "Preview Denoise Unlock 1 (Ignore I-Log/LUT Gate)",
+      "description": "NOPs cmovne r12d, r13d after calling 0x144de9550 so preview denoise stays enabled on I-Log/log footage even when Restore LUT is OFF.",
+      "file_offset": "0x4988CD8",
+      "virtual_address": "0x1449896D8",
+      "original_hex": "450f45e5",
+      "patched_hex": "90909090",
+      "instructions_original": "cmovne r12d, r13d",
+      "instructions_patched": "nop; nop; nop; nop"
+    },
+    {
+      "target": "Insta360 Studio.exe",
+      "type": "bytes",
+      "name": "Preview Denoise Unlock 2 (Ignore I-Log/LUT Gate)",
+      "description": "NOPs cmovne r15d, r13d after calling 0x144de9550 in the sibling preview denoise path so preview denoise stays enabled when Restore LUT is OFF.",
+      "file_offset": "0x4989168",
+      "virtual_address": "0x144989B68",
+      "original_hex": "450f45fd",
+      "patched_hex": "90909090",
+      "instructions_original": "cmovne r15d, r13d",
+      "instructions_patched": "nop; nop; nop; nop"
     },
     {
       "target": "Insta360 Studio.exe",
