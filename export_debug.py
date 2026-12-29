@@ -118,6 +118,9 @@ class ExportTask:
     bitrate_bps: Optional[int] = None
     progress: Optional[float] = None
     progress_seen: bool = False
+    progress_rate_ema: Optional[float] = None
+    progress_last_value: Optional[float] = None
+    progress_last_epoch: Optional[float] = None
     has_performance: bool = False
     end_count: int = 0
     performance_filters: List[str] = field(default_factory=list)
@@ -179,12 +182,18 @@ class ExportTask:
     def eta_seconds(self) -> Optional[float]:
         if self.status in ("completed", "cancelled"):
             return 0.0
-        if self.progress is None or self.progress < 1.0 or self.progress >= 100.0:
+        if (
+            self.progress is None
+            or self.progress >= 100.0
+            or self.progress_rate_ema is None
+            or self.progress_rate_ema <= 0.0
+            or self.progress_last_value is None
+            or self.progress_last_epoch is None
+        ):
             return None
-        elapsed = self.duration_seconds()
-        if elapsed < 1.0:
-            return None
-        return max(0.0, elapsed * (100.0 - self.progress) / self.progress)
+        base_eta = (100.0 - self.progress_last_value) / self.progress_rate_ema
+        since_update = max(0.0, self.last_seen_epoch - self.progress_last_epoch)
+        return max(0.0, base_eta - since_update)
 
     def _stab_choice(self) -> Optional[str]:
         if self.preferred_stab_type:
@@ -705,7 +714,29 @@ class ExportDebugStore:
 
         m = PROGRESS_RE.search(message)
         if m and m.group(1) == task.id:
-            task.progress = float(m.group(2))
+            new_prog = float(m.group(2))
+            now_epoch = epoch or task.last_seen_epoch
+            if task.progress_last_value is None or task.progress_last_epoch is None:
+                task.progress_last_value = new_prog
+                task.progress_last_epoch = now_epoch
+            else:
+                delta_p = new_prog - task.progress_last_value
+                delta_t = now_epoch - task.progress_last_epoch
+                if delta_p < -1.0:
+                    # Progress reset (e.g. new phase/clip); re-anchor cleanly.
+                    task.progress_last_value = new_prog
+                    task.progress_last_epoch = now_epoch
+                    task.progress_rate_ema = None
+                elif delta_p >= 0.2 and delta_t >= 0.4:
+                    inst_rate = delta_p / delta_t
+                    if task.progress_rate_ema is None:
+                        task.progress_rate_ema = inst_rate
+                    else:
+                        alpha = 0.25
+                        task.progress_rate_ema = (alpha * inst_rate) + ((1.0 - alpha) * task.progress_rate_ema)
+                    task.progress_last_value = new_prog
+                    task.progress_last_epoch = now_epoch
+            task.progress = new_prog
             task.progress_seen = True
         m = CANCEL_RE.search(message)
         if m and m.group(1) == task.id:
