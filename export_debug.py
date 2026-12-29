@@ -176,6 +176,16 @@ class ExportTask:
         end = self.finished_epoch if self.finished_epoch else self.last_seen_epoch
         return max(0.0, (end or self.started_epoch) - self.started_epoch)
 
+    def eta_seconds(self) -> Optional[float]:
+        if self.status in ("completed", "cancelled"):
+            return 0.0
+        if self.progress is None or self.progress < 1.0 or self.progress >= 100.0:
+            return None
+        elapsed = self.duration_seconds()
+        if elapsed < 1.0:
+            return None
+        return max(0.0, elapsed * (100.0 - self.progress) / self.progress)
+
     def _stab_choice(self) -> Optional[str]:
         if self.preferred_stab_type:
             return self.preferred_stab_type
@@ -407,6 +417,7 @@ class ExportTask:
             "started_iso": self.started_iso,
             "status": self.status,
             "duration_s": round(self.duration_seconds(), 2),
+            "eta_s": None if self.eta_seconds() is None else round(self.eta_seconds(), 1),
             "resolution": self.resolution,
             "progress": self.progress,
             "denoise": {

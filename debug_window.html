@@ -165,7 +165,7 @@
   .alert { border-radius: 7px; padding: 10px 12px; font-size: 12px; border: 1px solid rgba(255,123,114,.3); background: var(--red-soft); color: #ffc0bb; }
   .alert.warn { border-color: rgba(255,156,90,.3); background: rgba(255,156,90,.08); color: #ffd1b2; }
 
-  .stat-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line-soft); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin-top: 16px; }
+  .stat-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: var(--line-soft); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin-top: 16px; }
   .stat { background: var(--panel); padding: 12px 14px; min-width: 0; }
   .stat .label { color: var(--muted); font: 9px/1.2 var(--mono); letter-spacing: 0.11em; text-transform: uppercase; }
   .stat .value { margin-top: 7px; font: 13px/1.3 var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -177,7 +177,6 @@
   .check-card {
     background: linear-gradient(180deg, rgba(22,30,38,.94), rgba(16,22,28,.94));
     border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0;
-    animation: cardIn 360ms both; animation-delay: calc(var(--i, 0) * 55ms);
     position: relative; overflow: hidden;
   }
   .check-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--muted); opacity: 0.9; }
@@ -441,9 +440,29 @@
     return ["pass", "fail", "pending", "warn", "off", "info"].includes(state) ? state : "info";
   }
 
+  const lastHtml = Object.create(null);
+
+  function setHtmlIfChanged(el, html) {
+    if (!el) return false;
+    const key = el.id || "";
+    if (key && lastHtml[key] === html) return false;
+    if (key) lastHtml[key] = html;
+    el.innerHTML = html;
+    return true;
+  }
+
   function setPill(el, text, cls) {
-    el.className = "pill " + (cls || "");
-    el.innerHTML = '<i class="dot"></i><span>' + esc(text) + "</span>";
+    const nextCls = "pill " + (cls || "");
+    if (el.className !== nextCls) el.className = nextCls;
+    setHtmlIfChanged(el, '<i class="dot"></i><span>' + esc(text) + "</span>");
+  }
+
+  function fmtEta(task) {
+    if (!task) return "—";
+    if (task.status === "completed") return "Done";
+    if (task.status === "cancelled") return "Cancelled";
+    if (task.eta_s == null) return "Calculating…";
+    return fmtDuration(task.eta_s);
   }
 
   function updateTop(data) {
@@ -457,27 +476,28 @@
     setPill($("buildBadge"), "Build: " + (buildKnown ? build.state : "unverified").toUpperCase(), buildReady ? "on" : (buildKnown ? "off" : ""));
     $("btnCapture").textContent = data.capturing ? "Pause capture" : "Resume capture";
     $("btnCapture").setAttribute("aria-pressed", data.capturing ? "false" : "true");
-    $("emptyStatus").innerHTML =
+    setHtmlIfChanged($("emptyStatus"),
       '<span class="pill ' + (data.capturing ? "on" : "paused") + '"><i class="dot"></i><span>Worker capture ' + (data.capturing ? "live" : "paused") + '</span></span>' +
       '<span class="pill ' + (data.denoise_flag ? "on" : "off") + '"><i class="dot"></i><span>Denoise ' + (data.denoise_flag ? "ON" : "OFF") + '</span></span>' +
       '<span class="pill on"><i class="dot"></i><span>' + esc(data.active_look || "Unknown look") + '</span></span>' +
-      '<span class="pill ' + (buildReady ? "on" : (buildKnown ? "off" : "")) + '"><i class="dot"></i><span>' + esc((buildKnown ? build.state : "unverified").toUpperCase()) + ' build</span></span>';
+      '<span class="pill ' + (buildReady ? "on" : (buildKnown ? "off" : "")) + '"><i class="dot"></i><span>' + esc((buildKnown ? build.state : "unverified").toUpperCase()) + ' build</span></span>');
   }
 
   function updateTaskList(tasks) {
     $("taskCount").textContent = String(tasks.length);
     if (!tasks.length) {
-      $("taskList").innerHTML = '<div class="console-empty">No export tasks captured yet.</div>';
+      setHtmlIfChanged($("taskList"), '<div class="console-empty">No export tasks captured yet.</div>');
       return;
     }
-    $("taskList").innerHTML = tasks.map((task) => {
+    const listHtml = tasks.map((task) => {
       const active = task.id === selectedId;
       const d = task.denoise || {};
       const l = task.lut || {};
       const s = task.stabilization || {};
+      const etaChip = (task.status === "running" && task.eta_s != null) ? " · ETA " + fmtDuration(task.eta_s) : "";
       return '<button type="button" class="task-item' + (active ? " active" : "") + '" data-task-id="' + esc(task.id) + '" aria-pressed="' + (active ? "true" : "false") + '">' +
         '<div class="task-item-row"><span class="task-title">' + esc(task.title) + '</span><span class="task-time">' + esc((task.started || "").slice(6)) + '</span></div>' +
-        '<div class="task-sub">' + esc(task.short_id) + ' · ' + esc(STATUS_LABEL[task.status] || task.status) + (task.resolution ? " · " + task.resolution[0] + "×" + task.resolution[1] : "") + '</div>' +
+        '<div class="task-sub">' + esc(task.short_id) + ' · ' + esc(STATUS_LABEL[task.status] || task.status) + (task.resolution ? " · " + task.resolution[0] + "×" + task.resolution[1] : "") + esc(etaChip) + '</div>' +
         '<div class="mini-row">' +
           '<span class="mini ' + pillStateClass(d.state) + '"><i></i>DEN ' + esc((d.verdict || "").replace("Verified ", "").replace("Observed ", "")) + '</span>' +
           '<span class="mini ' + pillStateClass(l.state) + '"><i></i>LUT ' + esc((l.verdict || "").replace("Verified ", "").replace("Observed ", "")) + '</span>' +
@@ -485,9 +505,11 @@
         '</div>' +
       '</button>';
     }).join("");
-    $("taskList").querySelectorAll("[data-task-id]").forEach((btn) => {
-      btn.addEventListener("click", () => selectTask(btn.getAttribute("data-task-id")));
-    });
+    if (setHtmlIfChanged($("taskList"), listHtml)) {
+      $("taskList").querySelectorAll("[data-task-id]").forEach((btn) => {
+        btn.addEventListener("click", () => selectTask(btn.getAttribute("data-task-id")));
+      });
+    }
   }
 
   function renderFacts(facts) {
@@ -520,27 +542,29 @@
 
   function renderTask(task) {
     $("taskTitle").textContent = task.title;
-    $("taskMeta").innerHTML =
-      "TASK <b>" + esc(task.id) + "</b> · PID <b>" + esc(task.pid) + "</b> · STARTED <b>" + esc(task.started) + "</b>";
+    setHtmlIfChanged($("taskMeta"),
+      "TASK <b>" + esc(task.id) + "</b> · PID <b>" + esc(task.pid) + "</b> · STARTED <b>" + esc(task.started) + "</b>");
     const status = task.status || "running";
-    $("taskStatus").className = "status-pill " + status;
-    $("taskStatus").innerHTML = '<i class="live-dot"></i><span>' + esc(STATUS_LABEL[status] || status) + '</span>';
+    const statusCls = "status-pill " + status;
+    if ($("taskStatus").className !== statusCls) $("taskStatus").className = statusCls;
+    setHtmlIfChanged($("taskStatus"), '<i class="live-dot"></i><span>' + esc(STATUS_LABEL[status] || status) + '</span>');
     const progress = task.progress == null ? (status === "completed" ? 100 : 0) : Math.max(0, Math.min(100, Number(task.progress)));
     $("taskProgress").style.width = progress + "%";
 
-    $("alerts").innerHTML = (task.alerts || []).map((alert) =>
+    setHtmlIfChanged($("alerts"), (task.alerts || []).map((alert) =>
       '<div class="alert ' + (alert.level === "warn" ? "warn" : "") + '">' + esc(alert.text) + '</div>'
-    ).join("");
+    ).join(""));
 
     const stats = [
       ["Output", task.resolution ? task.resolution[0] + " × " + task.resolution[1] : "Pending"],
       ["Progress", task.progress == null ? (status === "completed" ? "Complete" : "Starting") : Number(task.progress).toFixed(1) + "%"],
       ["Duration", fmtDuration(task.duration_s)],
+      ["ETA", fmtEta(task)],
       ["Bitrate", fmtBitrate(task.bitrate_bps)]
     ];
-    $("statStrip").innerHTML = stats.map((item) =>
+    setHtmlIfChanged($("statStrip"), stats.map((item) =>
       '<div class="stat"><div class="label">' + esc(item[0]) + '</div><div class="value">' + esc(item[1]) + '</div></div>'
-    ).join("");
+    ).join(""));
 
     const d = task.denoise || {};
     const l = task.lut || {};
@@ -565,10 +589,10 @@
       { label: "Footage", value: (s.footage_filter || "—") + (s.project_type != null ? "  ·  project type " + s.project_type : "") }
     ];
 
-    $("verificationGrid").innerHTML =
+    setHtmlIfChanged($("verificationGrid"),
       checkCard(0, "01 / DENOISE", "Noise Reduction", d, denFacts, d.evidence) +
       checkCard(1, "02 / COLOR", "Restore LUT & Post Filter", l, lutFacts, l.evidence) +
-      checkCard(2, "03 / STABILIZATION", "FlowState", s, stabFacts, s.evidence);
+      checkCard(2, "03 / STABILIZATION", "FlowState", s, stabFacts, s.evidence));
 
     const post = task.post_filters || [];
     const perf = task.performance_filters || [];
@@ -587,7 +611,7 @@
       pipelineHtml += '<p class="subhead">Other pipeline notes</p><div class="stack-list">' +
         other.map((item) => '<div class="stack-item"><b>›</b><span>' + esc(item.text) + '</span></div>').join("") + '</div>';
     }
-    $("pipelineBody").innerHTML = pipelineHtml;
+    setHtmlIfChanged($("pipelineBody"), pipelineHtml);
   }
 
   function classifyLine(line) {
